@@ -6,6 +6,7 @@
 #   jenkins-api.sh wait <build-number>            wait for a build, print result
 #   jenkins-api.sh log <build-number>             print a build's console log
 #   jenkins-api.sh last                           number/result of the last build
+#   jenkins-api.sh creds                          list credential IDs (no secret values)
 #
 # Auth: JENKINS_USER + JENKINS_TOKEN (API token, from your user page in Jenkins),
 # or, before the setup wizard is finished, the initial admin password (needs root).
@@ -51,6 +52,10 @@ case "${1:-}" in
         ;;
     log)
         api "$URL/job/$JOB/${2:?build number}/consoleText"
+        ;;
+    creds)  # IDs and types only, never secret values
+        api -g "$URL/credentials/store/system/domain/_/api/json?tree=credentials[id,typeName,description]" \
+            | field "'\n'.join('%s | %s | %s' % (c['id'], c['typeName'], c['description']) for c in d['credentials'])"
         ;;
     last)
         api "$URL/job/$JOB/lastBuild/api/json" | field "'#%s %s (%s)' % (d['number'], d['result'] or 'RUNNING', [c.get('shortDescription') for a in d['actions'] if a for c in a.get('causes', [])])"
