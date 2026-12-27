@@ -200,8 +200,11 @@ curl.exe http://localhost:5000/api/health
    ```powershell
    wsl -d Ubuntu-24.04 -u root -- bash scripts/wsl/04-jenkins-configure.sh /mnt/c/Users/<you>/OneDrive/Desktop/EC2/cloud-chatbot/.env
    ```
-   After the wizard, put `JENKINS_USER=<you> JENKINS_TOKEN=<token>` in front
-   of `bash` (inside Ubuntu: `sudo JENKINS_USER=... JENKINS_TOKEN=... bash scripts/wsl/04-jenkins-configure.sh ...`).
+   After the wizard the script needs your Jenkins API token. Keep it **out of
+   the project `.env`** (that file is uploaded to Jenkins) in
+   `C:\Users\<you>\.jenkins-cli.env` (`JENKINS_USER=...`, `JENKINS_TOKEN=...`) and load it first:
+   inside Ubuntu `set -a; . /mnt/c/Users/<you>/.jenkins-cli.env; set +a`, then run the script as root.
+   It restarts Jenkins only if it had to install plugins.
 4. Run the job (**Build with Parameters → Build**). The badge then shows `AI: gemini`.
 
 ---
@@ -320,6 +323,7 @@ netstat -ano | findstr LISTENING | findstr ":5000 :8080 :2222 :3306"
 | No build after a push | Polling runs every ~2 minutes, and the job must have run once to register the trigger | Wait, or check *Git Polling Log* on the job page |
 | `ssh wsl-ubuntu` hangs or is refused | Ubuntu is stopped, or `ssh.socket` is still active instead of `ssh.service` | Run any `wsl` command, then `sudo systemctl status ssh` |
 | `Permission denied (publickey)` | Wrong key or permissions | `ssh -v wsl-ubuntu`. The server needs `~/.ssh` at 700 and `authorized_keys` at 600 |
+| Gemini replies time out or say the service is busy (503) | The chosen model is overloaded (happened with `gemini-flash-latest`) | Use `GEMINI_MODEL=gemini-flash-lite-latest`, update the Jenkins credential, rebuild |
 | App unhealthy after deploy | Bad `.env` value or code error | `docker compose logs --tail=50 app`. The pipeline has already rolled back |
 | Port 5000 already in use | Another program, such as `python app.py`, holds it | Stop it, or set `APP_PORT` in `.env` |
 

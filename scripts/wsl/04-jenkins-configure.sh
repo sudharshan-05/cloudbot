@@ -44,7 +44,7 @@ groovy() {  # run a Groovy script in Jenkins' script console and print its outpu
 wait_for_jenkins
 
 echo "==> Installing plugins: $PLUGINS"
-groovy "
+INSTALL_OUT=$(groovy "
 def j = jenkins.model.Jenkins.get()
 def uc = j.updateCenter
 def r = uc.updateAllSites(); if (r instanceof List) { r.each { it.get() } }
@@ -57,12 +57,18 @@ def futures = []
 }
 futures.each { it.get() }
 println 'install jobs finished: ' + futures.size() + ' (dependencies are installed automatically)'
-"
+")
+echo "$INSTALL_OUT"
 
-echo "==> Restarting Jenkins so every plugin is fully loaded"
-curl -s -o /dev/null -K "$CFG" -c "$JAR" -b "$JAR" -H "$(crumb)" -X POST "$URL/safeRestart" || true
-sleep 10
-wait_for_jenkins
+# Restart only if something was installed (re-runs, e.g. to update the .env, don't restart).
+if echo "$INSTALL_OUT" | grep -q 'install jobs finished: 0 '; then
+    echo "==> All plugins already installed: no restart needed"
+else
+    echo "==> Restarting Jenkins so every plugin is fully loaded"
+    curl -s -o /dev/null -K "$CFG" -c "$JAR" -b "$JAR" -H "$(crumb)" -X POST "$URL/safeRestart" || true
+    sleep 10
+    wait_for_jenkins
+fi
 
 echo "==> Storing $ENV_FILE as Secret file credential 'cloud-chatbot-env'"
 TMP=/var/lib/jenkins/.cloud-chatbot-env.tmp

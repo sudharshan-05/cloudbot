@@ -9,10 +9,9 @@ AWS EC2 is postponed because the console isn't accessible.
 
 > **Honesty note.** Every ✅ below was actually run on this PC and its result
 > checked. The outputs in section 5 are copied from real runs, with secrets
-> removed. **Nothing has been deployed to AWS.** **Gemini has not produced a
-> real answer**, because no API key has been provided; the app runs in mock
-> mode. **The Jenkins setup wizard hasn't been completed by you yet.**
-> Automation used Jenkins' initial `admin` account (section 14).
+> removed. **Nothing has been deployed to AWS.** Update: you completed the Jenkins
+> wizard and added a Gemini key; build #8 deployed the app with real Gemini
+> answers (section 5.5).
 
 ---
 
@@ -24,7 +23,7 @@ AWS EC2 is postponed because the console isn't accessible.
 | --- | --- | --- |
 | Frontend | ChatGPT-style UI: sidebar history, new/delete chat, dark/light mode, mobile drawer, loading animation, copy buttons, safe Markdown, version badge | ✅ |
 | Backend | Flask + Gunicorn, REST API, validation, JSON errors, `/api/health`, security headers, signed session cookie | ✅ |
-| AI | Mock provider; Gemini provider with timeout, retries and error mapping | ✅ mock · ⏳ real Gemini 🧑 |
+| AI | Mock provider; Gemini provider with timeout, retries and error mapping | ✅ mock · ✅ real Gemini (`gemini-flash-lite-latest`) |
 | Database | MySQL 8.4 schema with FK cascade, parameterized SQL, transactions, per-browser isolation | ✅ |
 | Docker | Multi-stage image (229 MB, non-root, HEALTHCHECK); Compose with private network, named volume, health-gated startup | ✅ |
 | Tests | 39 unit/API, 10 MySQL integration, 12-check smoke test, 5 browser tests | ✅ |
@@ -36,10 +35,10 @@ AWS EC2 is postponed because the console isn't accessible.
 | --- | --- | --- |
 | 1. Ubuntu | Installed Ubuntu 24.04.5 LTS in WSL 2 and made it the default distro; systemd is PID 1; user `sudharshan` created; 181 packages upgraded and 20 tools installed; Docker Desktop WSL integration enabled | ✅ (password 🧑) |
 | 2. Linux & SSH | OpenSSH on `127.0.0.1:2222`: keys only, no root, one allowed user; ED25519 key pair on Windows; `ssh wsl-ubuntu` alias; host key pinned in `known_hosts` | ✅ |
-| 3. Chatbot | Mock mode works from Windows and from Ubuntu; endpoints and UI verified; repo cloned and tested inside Ubuntu (Python 3.12) | ✅ · Gemini ⏳ 🧑 |
+| 3. Chatbot | Mock and real Gemini modes work; endpoints and UI verified; repo cloned and tested inside Ubuntu (Python 3.12) | ✅ |
 | 4. Docker | Build, run, network, DNS, isolation, volume and persistence verified with a new 15-check script | ✅ |
 | 5. Git | Ignore rules verified, LF line endings enforced, secret scan before every push, 7 new commits pushed | ✅ |
-| 6. Jenkins | Java 21 + Jenkins 2.580.3 LTS (systemd, `127.0.0.1:8080`); `jenkins` user in `docker` group; plugins, Secret-file credential and pipeline job created | ✅ (wizard 🧑) |
+| 6. Jenkins | Java 21 + Jenkins 2.580.3 LTS (systemd, `127.0.0.1:8080`); `jenkins` user in `docker` group; plugins, Secret-file credential and pipeline job created; wizard completed by you, API token in use | ✅ |
 | 7. CI/CD | Jenkinsfile with local/aws targets, SCM polling, app-only deploys, failure simulation; 6 real builds covering success, auto-trigger on push, test failure, failed deploy with rollback, and recovery | ✅ |
 | 8. Verification | Final run of all test layers and service checks (section 5) | ✅ |
 | 9. Docs | README, [local-deployment.md](local-deployment.md), this report | ✅ |
@@ -198,6 +197,17 @@ $ curl http://localhost:5000/api/health
 | #5 | user | `deploy` | ❌ FAILURE (119 s, expected) | Broken config shipped → "Health check failed" → "Deployment failed: rolling back" → "Rollback is healthy."; health `version rollback-from-5`; MySQL untouched |
 | #6 | user | none | ✅ SUCCESS (19 s) | Recovery; health `{"ai_provider":"mock","database":"up","status":"ok","version":"6"}` |
 
+### 5.5 Real Gemini (after you added the key)
+
+| Check | Result |
+| --- | --- |
+| Key valid (model metadata request) | HTTP 200, `models/gemini-flash-latest` ✅ |
+| `gemini-flash-latest` generation | 1st call 89.8 s (over the app's 30 s limit), then HTTP 503 "overloaded" twice ⚠️ |
+| `gemini-flash-lite-latest` generation | 1.7 s; follow-up answered from context ("Jenkins") ✅ → chosen as `GEMINI_MODEL` |
+| Jenkins credential updated with the new `.env` (via your API token; no restart) | `credential cloud-chatbot-env stored (1350 bytes)` ✅ |
+| Build #8 | SUCCESS; health `{"ai_provider":"gemini","database":"up","status":"ok","version":"8"}`; UI badge `AI: gemini · v8` ✅ |
+| Live API chat | HTTP 200 in 3.5 s with a real answer; follow-up "Which CI tool did I say I'm learning?" → "Jenkins" (5.0 s); 4 messages stored in MySQL; test conversation deleted ✅ |
+
 Image tags after build #6: `4 5 6 previous latest` (+ `test`). The cleanup step
 keeps the 3 newest numbered tags. The runtime image is 229 MB; the test image is 247 MB.
 
@@ -217,6 +227,8 @@ keeps the 3 newest numbered tags. The runtime image is 229 MB; the test image is
 | 8 | `jenkins-api.sh build` fallback never ran | curl returns 0 on HTTP errors without `-f` | Added `-f`; silenced noisy JSON errors while a build is queued |
 | 9 | Deploy would recreate MySQL needlessly | Jenkins' workspace path differs from the Windows folder, so the `init.sql` bind mount changes db's config | Deploy replaces only `app` (`--no-deps`) when db is healthy |
 | 10 | `jenkins-api.sh creds`: `curl: (3) bad range in URL` | curl treats `[ ]` in URLs as glob patterns | Added `-g` (`--globoff`) |
+| 12 | Gemini replies timed out / 503 | `gemini-flash-latest` was overloaded on the free tier (90 s, then 503) | Switched `GEMINI_MODEL` to `gemini-flash-lite-latest` (≈2 s). Switch back in `.env` + update the Jenkins credential when you like |
+| 13 | Jenkins token typed into the app `.env` | That file is uploaded to Jenkins as the app's secret, so the token would travel with every build | Moved to `C:\Users\<you>\.jenkins-cli.env` (outside the repo); `04-jenkins-configure.sh` now restarts Jenkins only if it installed plugins |
 | 11 | `ssh wsl-ubuntu '...(...)...'` from PowerShell: `syntax error near '('` | PowerShell 5.1 strips the inner quotes of arguments passed to native programs | Pipe the commands to `ssh wsl-ubuntu bash -s`, or run them from Git Bash |
 
 Earlier application-phase errors, such as CSP blocking Playwright's eval, the
@@ -335,10 +347,8 @@ quoting, curl URL globbing (all in section 6).
 
 | # | Task | Who | How |
 | --- | --- | --- | --- |
-| 1 | Set your Ubuntu password (needed for `sudo`) | 🧑 you | `wsl -d Ubuntu-24.04 -u root passwd sudharshan` |
-| 2 | Finish the Jenkins setup wizard, create your own admin user, then delete or disable the initial `admin` user | 🧑 you | <http://localhost:8080>; unlock code: `wsl -d Ubuntu-24.04 -u root -- cat /var/lib/jenkins/secrets/initialAdminPassword` |
-| 3 | Create a Jenkins API token for `jenkins-api.sh` / `04-jenkins-configure.sh` | 🧑 you | Your user → Security → API Token |
-| 4 | Test real Gemini answers | 🧑 you (key) | `.env`: `AI_PROVIDER=gemini`, `GEMINI_API_KEY=...`; re-run `04-jenkins-configure.sh`; run the job |
+| 1 | ~~Ubuntu password~~ | ✅ done | `passwd -S` shows `P` (set) |
+| 2 | ~~Jenkins wizard~~, ~~API token~~, ~~Gemini key~~ | ✅ done | Completed on 28 Dec 2026 (see 5.5) |
 | 5 | Optional: passphrase on the SSH key | 🧑 you | `ssh-keygen -p -f $HOME\.ssh\wsl_ubuntu_ed25519` |
 | 6 | Fix the Git email typo (`...@gmail.con`) | 🧑 you | `git config --global user.email "<correct address>"` (only affects future commits) |
 | 7 | Optional cleanup of test conversations (17 conversations / 36 messages, mostly from tests) | 🧑 you | Delete them in the UI; never use `down -v` |
@@ -366,7 +376,7 @@ Fully documented in [deployment.md](deployment.md). None of these were done:
 | Concern | Risk | Mitigation now / recommendation |
 | --- | --- | --- |
 | `jenkins` in the `docker` group | Effectively **root over Docker Desktop**: any job can mount the host filesystem | Jenkins bound to 127.0.0.1, single user. Never expose Jenkins; on shared servers use dedicated agents or rootless/remote builders |
-| Jenkins wizard not finished; initial `admin` account active | Anyone with local access to the PC and the initial password has full control | Finish the wizard (task 2), delete `admin`, use API tokens |
+| Jenkins API token stored in `C:\Users\<you>\.jenkins-cli.env` | Readable by anyone with access to your Windows account | Outside the repo; revoke it in Jenkins (your user → Security) if the PC is shared or the file leaks |
 | Jenkins over plain HTTP | Credentials readable on the network | Acceptable on loopback only; HTTPS reverse proxy anywhere else |
 | SSH private key without passphrase | A stolen laptop file = access to the lab VM | Add a passphrase (task 5); the server only listens on localhost |
 | `.env` holds DB passwords (and later the Gemini key) | Leak via Git or logs | Git-ignored, Docker-ignored, Jenkins Secret file, deleted after each build, never printed; secret scan before every push |
@@ -391,6 +401,7 @@ Fully documented in [deployment.md](deployment.md). None of these were done:
 | Configured Jenkins via its REST API/script console with the initial admin password | Repeatable and verifiable from the terminal; the wizard is left for you so you create your own account |
 | Minimal plugin set (5 + dependencies) | Smaller attack surface; the wizard's "suggested plugins" can still be added |
 | `.env` as a **Secret file** credential | One credential for all settings, same as the EC2 plan |
+| `gemini-flash-lite-latest` instead of `gemini-flash-latest` | The default model was overloaded (90 s / 503); lite answers in ~2 s |
 | **SCM polling `H/2`** instead of a webhook | You asked for no public exposure; `H` spreads load |
 | Deploy only the `app` service when MySQL is healthy | Avoids needless MySQL restarts (error #9); database stays up during deploys |
 | `SIMULATE_FAILURE` parameter | Lets you safely practise both failure paths on demand |
