@@ -1,0 +1,153 @@
+# Cloud Chatbot
+
+**AI-Powered Two-Tier Chatbot with Automated CI/CD Deployment using Docker, Jenkins and AWS EC2**
+
+A ChatGPT-style chatbot. A Flask backend calls Google Gemini (or a built-in
+mock), stores chat history in MySQL, runs as two Docker containers and is
+deployed to AWS EC2 automatically by a Jenkins pipeline.
+
+```
+Browser ──► Flask + Gunicorn (app container) ──► MySQL 8.4 (db container)
+                     │                              └── persistent volume
+                     └──► Google Gemini API
+```
+
+## Features
+
+- ChatGPT-inspired UI: sidebar with history, chat bubbles, welcome suggestions
+- Responsive desktop and mobile layout, dark and light modes (remembered)
+- AI replies from **Gemini**, or a **mock mode** that needs no API key
+- Conversation context for follow-up questions (last 20 messages)
+- Create, view and delete conversations, stored in MySQL
+- Each browser sees only its own conversations (signed session cookie)
+- Markdown, tables and code blocks with language labels and copy buttons
+- Raw HTML escaped plus DOMPurify sanitization and a strict Content-Security-Policy
+- Loading animation, error messages and automatic retry on Gemini 429/503 errors
+- `/api/health` endpoint used by Docker, Jenkins and you
+- 38 automated tests (pytest) that run in Docker during the CI pipeline
+
+## Project structure
+
+```
+cloud-chatbot/
+├── app.py                 Flask app: routes, validation, errors, security headers
+├── ai_client.py           Mock + Gemini providers (timeouts, retries, error mapping)  *
+├── storage.py             MySQL store (parameterized SQL) + in-memory store          *
+├── requirements.txt       Runtime dependencies (pinned versions)
+├── requirements-dev.txt   + pytest, used by the test stage                           *
+├── pytest.ini             Tells pytest where tests and code are                      *
+├── Dockerfile             Multi-stage: base → test → runtime
+├── compose.yaml           app + db services, bridge network, volume, health checks
+├── Jenkinsfile            Checkout → Build → Test → Deploy → Verify (+ rollback)
+├── .env.example           Template for configuration (copy to .env)
+├── .gitignore / .dockerignore
+├── templates/index.html
+├── static/
+│   ├── style.css
+│   ├── script.js
+│   ├── theme.js           Applies dark/light theme before first paint                *
+│   └── vendor/            marked + DOMPurify, kept locally (no CDN)                  *
+├── database/init.sql      Schema (runs automatically on first MySQL start)
+├── tests/test_app.py
+└── docs/
+    ├── architecture.md    Diagrams, API, schema, networking, security
+    ├── deployment.md      Step-by-step EC2 + Jenkins guide, costs, cleanup
+    └── implementation-report.md
+```
+
+`*` = extra files beyond the original plan:
+
+- `ai_client.py` and `storage.py` keep `app.py` short and let the tests swap
+  in fake AI and database objects.
+- `requirements-dev.txt` keeps pytest out of the production image.
+- `pytest.ini` lets `pytest` find the app modules without extra setup.
+- `theme.js` must run before the page is drawn, and the CSP forbids inline scripts.
+- `static/vendor/` holds the two JavaScript libraries locally, so the page
+  works without a CDN and the CSP can stay strict (`script-src 'self'`).
+
+## Quick start (Windows)
+
+### Option A: Docker (recommended: the full two-tier stack)
+
+```powershell
+cd cloud-chatbot
+copy .env.example .env
+# Edit .env: set SECRET_KEY, MYSQL_ROOT_PASSWORD and MYSQL_PASSWORD to random values.
+# Generate one with:  python -c "import secrets; print(secrets.token_hex(24))"
+
+docker compose up -d --build
+docker compose ps                 # wait until both are "healthy"
+```
+
+Open <http://localhost:5000>.
+
+### Option B: Python only (no MySQL, in-memory storage)
+
+```powershell
+cd cloud-chatbot
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1      # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -r requirements-dev.txt
+copy .env.example .env            # DB_BACKEND=memory is already set
+python app.py
+```
+
+Open <http://127.0.0.1:5000>. Chats are lost when you stop the app.
+
+### Turn on Gemini
+
+1. Get a free key at <https://aistudio.google.com/apikey>.
+2. In `.env`: `AI_PROVIDER=gemini` and `GEMINI_API_KEY=<your key>`.
+3. Restart: `docker compose up -d` (Docker) or rerun `python app.py`.
+
+The provider badge at the bottom of the sidebar shows which one is active.
+
+## Run the tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v                                  # locally
+docker build --target test -t chatbot-test . ; docker run --rm chatbot-test   # in Docker, like Jenkins
+```
+
+## Useful Docker commands
+
+```powershell
+docker compose logs -f app        # follow app logs
+docker compose restart            # restart; data persists
+docker compose down               # stop and remove containers; data persists in the volume
+docker compose down -v            # ALSO deletes the database volume (all chats)
+docker compose exec db sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE"'
+```
+
+## Configuration
+
+All settings are environment variables. See [.env.example](.env.example) for
+the full list with comments. The most important ones:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AI_PROVIDER` | `mock` | `mock` or `gemini` |
+| `GEMINI_API_KEY` | (empty) | Required when `AI_PROVIDER=gemini` |
+| `GEMINI_MODEL` | `gemini-flash-latest` | Any model name from AI Studio |
+| `SECRET_KEY` | (none) | Signs session cookies; **must** be set and kept stable |
+| `APP_PORT` | `5000` | Host port (`80` on EC2) |
+| `MAX_HISTORY_MESSAGES` | `20` | Messages sent as context |
+
+## Git and GitHub
+
+```powershell
+git status                        # .env and .venv must NOT appear here
+# Create an EMPTY repository named cloud-chatbot on github.com (no README), then:
+git remote add origin https://github.com/<your-username>/cloud-chatbot.git
+git branch -M main
+git push -u origin main
+```
+
+Before every push, run `git status` and `git diff --staged` and check that no
+secrets are included. If a key is ever pushed, **revoke it immediately** in AI
+Studio: deleting the commit is not enough.
+
+## Deploying to AWS
+
+Follow [docs/deployment.md](docs/deployment.md): EC2 launch, SSH, Docker,
+Jenkins, webhook, costs and cleanup.
