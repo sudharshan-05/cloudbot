@@ -1,0 +1,19 @@
+# Files Docker should NOT send to the build (smaller, faster, no secrets in images)
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+docs
+README.md
+Jenkinsfile
+compose.yaml
+.vscode
+.idea

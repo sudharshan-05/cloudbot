@@ -1,0 +1,70 @@
+# Two-tier stack: Flask app (tier 1) + MySQL (tier 2).
+#   Start:   docker compose up -d --build
+#   Status:  docker compose ps
+#   Logs:    docker compose logs -f app
+#   Stop:    docker compose down          (keeps the database volume)
+#   Wipe:    docker compose down -v       (DELETES all chat history)
+#
+# Values like ${MYSQL_PASSWORD} are read from the .env file next to this file.
+
+# A fixed project name, so Jenkins (which runs from a different folder) manages
+# the same containers and the same database volume.
+name: cloud-chatbot
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-chatbot}
+      MYSQL_USER: ${MYSQL_USER:-chatbot}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+    volumes:
+      - mysql-data:/var/lib/mysql   # named volume: data survives container restarts/rebuilds
+      - ./database/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    # No "ports:" on purpose. MySQL is reachable only by containers on
+    # chatbot-net, never from the host's network or the internet.
+    healthcheck:
+      # 127.0.0.1 (TCP) only answers once the real server is up, not during first-time init.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      - chatbot-net
+
+  app:
+    build: .
+    image: cloud-chatbot-app:${APP_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy   # wait until MySQL answers before starting Flask
+    environment:
+      DB_BACKEND: mysql
+      DB_HOST: db                    # the service name: Docker's DNS resolves it to the db container
+      DB_PORT: "3306"
+      DB_NAME: ${MYSQL_DATABASE:-chatbot}
+      DB_USER: ${MYSQL_USER:-chatbot}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-latest}
+      AI_TIMEOUT: ${AI_TIMEOUT:-30}
+      MAX_HISTORY_MESSAGES: ${MAX_HISTORY_MESSAGES:-20}
+      APP_VERSION: ${APP_VERSION:-dev}
+    ports:
+      - "${APP_PORT:-5000}:5000"     # host:container. Use APP_PORT=80 on EC2.
+    networks:
+      - chatbot-net
+
+networks:
+  chatbot-net:
+    driver: bridge
+
+volumes:
+  mysql-data:
