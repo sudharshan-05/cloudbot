@@ -20,6 +20,7 @@ pipeline {
         IMAGE_NAME = 'cloud-chatbot-app'
         IMAGE_TAG  = "${env.BUILD_NUMBER}"
         APP_PORT   = '80'                  // overrides APP_PORT from .env
+        APP_BIND   = '0.0.0.0'             // publish on all interfaces (the security group filters)
         HEALTH_URL = 'http://localhost:80/api/health'
     }
 

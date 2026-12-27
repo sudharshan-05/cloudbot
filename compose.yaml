@@ -58,7 +58,10 @@ services:
       MAX_HISTORY_MESSAGES: ${MAX_HISTORY_MESSAGES:-20}
       APP_VERSION: ${APP_VERSION:-dev}
     ports:
-      - "${APP_PORT:-5000}:5000"     # host:container. Use APP_PORT=80 on EC2.
+      # Format: host_ip:host_port:container_port
+      #   APP_BIND=127.0.0.1 (default): only this computer can open the app.
+      #   APP_BIND=0.0.0.0 on EC2: reachable from outside (the security group still filters).
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-5000}:5000"
     networks:
       - chatbot-net
 
