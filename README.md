@@ -24,7 +24,8 @@ Browser ──► Flask + Gunicorn (app container) ──► MySQL 8.4 (db conta
 - Raw HTML escaped plus DOMPurify sanitization and a strict Content-Security-Policy
 - Loading animation, error messages and automatic retry on Gemini 429/503 errors
 - `/api/health` endpoint used by Docker, Jenkins and you
-- 38 automated tests (pytest) that run in Docker during the CI pipeline
+- Four test layers: 38 unit/API tests (run by the CI pipeline), 10 MySQL
+  integration tests, a 12-check smoke test for any deployment, and 5 browser tests
 
 ## Project structure
 
@@ -48,10 +49,15 @@ cloud-chatbot/
 │   ├── theme.js           Applies dark/light theme before first paint                *
 │   └── vendor/            marked + DOMPurify, kept locally (no CDN)                  *
 ├── database/init.sql      Schema (runs automatically on first MySQL start)
-├── tests/test_app.py
+├── tests/
+│   ├── test_app.py                Unit/API tests (no DB or key needed)
+│   ├── test_mysql_integration.py  Real-MySQL tests, run inside the Docker network      *
+│   └── e2e/test_ui.py             Optional Playwright browser tests                    *
+├── scripts/smoke_test.py  Checks any running deployment (local or EC2)               *
 └── docs/
     ├── architecture.md    Diagrams, API, schema, networking, security
     ├── deployment.md      Step-by-step EC2 + Jenkins guide, costs, cleanup
+    ├── learning-guide.md  Phase-by-phase explanations, errors, analogies             *
     └── implementation-report.md
 ```
 
@@ -64,6 +70,8 @@ cloud-chatbot/
 - `theme.js` must run before the page is drawn, and the CSP forbids inline scripts.
 - `static/vendor/` holds the two JavaScript libraries locally, so the page
   works without a CDN and the CSP can stay strict (`script-src 'self'`).
+- The extra test files and `scripts/smoke_test.py` are the Phase 11 test
+  layers; `docs/learning-guide.md` covers the teaching requirements.
 
 ## Quick start (Windows)
 
@@ -105,8 +113,23 @@ The provider badge at the bottom of the sidebar shows which one is active.
 ## Run the tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v                                  # locally
-docker build --target test -t chatbot-test . ; docker run --rm chatbot-test   # in Docker, like Jenkins
+# 1. Unit/API tests: no database, Docker or key needed (38 passed, 11 skipped)
+.\.venv\Scripts\python.exe -m pytest -v
+
+# 2. Same tests inside Docker, exactly as Jenkins runs them
+docker build --target test -t cloud-chatbot-app:test .
+docker run --rm cloud-chatbot-app:test
+
+# 3. MySQL integration tests: the test container joins the Compose network
+#    (needs: docker compose up -d)
+docker run --rm --network cloud-chatbot_chatbot-net --env-file .env -e MYSQL_TEST_HOST=db cloud-chatbot-app:test python -m pytest -v tests/test_mysql_integration.py
+
+# 4. Smoke test against any running deployment
+python scripts\smoke_test.py http://localhost:5000
+
+# 5. Optional browser tests (app must run with AI_PROVIDER=mock)
+pip install playwright pytest; playwright install chromium
+$env:E2E_BASE_URL="http://localhost:5000"; python -m pytest -v tests/e2e
 ```
 
 ## Useful Docker commands
@@ -131,17 +154,19 @@ the full list with comments. The most important ones:
 | `GEMINI_MODEL` | `gemini-flash-latest` | Any model name from AI Studio |
 | `SECRET_KEY` | (none) | Signs session cookies; **must** be set and kept stable |
 | `APP_PORT` | `5000` | Host port (`80` on EC2) |
+| `APP_BIND` | `127.0.0.1` | `127.0.0.1` = this computer only; `0.0.0.0` on EC2 |
 | `MAX_HISTORY_MESSAGES` | `20` | Messages sent as context |
 
 ## Git and GitHub
 
 ```powershell
 git status                        # .env and .venv must NOT appear here
-# Create an EMPTY repository named cloud-chatbot on github.com (no README), then:
-git remote add origin https://github.com/<your-username>/cloud-chatbot.git
-git branch -M main
-git push -u origin main
+git add <files>
+git commit -m "feat: describe the change"
+git push                          # Jenkins deploys it automatically once the webhook is set up
 ```
+
+Repository: <https://github.com/sudharshan-05/cloudbot>
 
 Before every push, run `git status` and `git diff --staged` and check that no
 secrets are included. If a key is ever pushed, **revoke it immediately** in AI

@@ -182,8 +182,8 @@ gets involved.
 
 ```bash
 cd ~
-git clone https://github.com/<your-username>/cloud-chatbot.git
-cd cloud-chatbot
+git clone https://github.com/sudharshan-05/cloudbot.git
+cd cloudbot
 cp .env.example .env
 
 # Generate three random secrets and print them
@@ -198,9 +198,14 @@ In `nano`, paste the three generated values over the placeholders and set:
 
 ```
 APP_PORT=80
-AI_PROVIDER=gemini            # or keep "mock"
+APP_BIND=0.0.0.0
+AI_PROVIDER=gemini
 GEMINI_API_KEY=<your key>
 ```
+
+(Keep `AI_PROVIDER=mock` if you don't have a key yet. `APP_BIND=0.0.0.0` publishes
+the app on the server's network interface. Without it the app only answers
+`curl` on the server itself.)
 
 Save with **Ctrl+O, Enter**, exit with **Ctrl+X**. Then:
 
@@ -209,7 +214,11 @@ chmod 600 .env                     # only you can read the secrets
 docker compose up -d --build       # first build takes 1-3 minutes
 docker compose ps                  # both services should be "healthy"
 curl http://localhost/api/health   # {"status":"ok","database":"up",...}
+python3 scripts/smoke_test.py http://localhost   # 12 checks, expect "0 failed"
 ```
+
+From your laptop you can also run `python scripts\smoke_test.py http://<PUBLIC_IP>`
+to test through the security group. Add `--skip-chat` to save Gemini quota.
 
 Open **http://\<PUBLIC_IP\>** in your browser. 🎉
 
@@ -288,7 +297,7 @@ sudo cat /var/lib/jenkins/secrets/initialAdminPassword
 into place at deploy time, so secrets never go into Git:
 
 1. On your **laptop**, create a file `prod.env` with the same contents as the
-   server's `.env` (or run `cat ~/cloud-chatbot/.env` over SSH and copy it).
+   server's `.env` (or run `cat ~/cloudbot/.env` over SSH and copy it).
    Keep this file **outside** the project folder.
 2. Jenkins → **Manage Jenkins** → **Credentials** → **System** →
    **Global credentials** → **Add Credentials**.
@@ -307,7 +316,7 @@ into place at deploy time, so secrets never go into Git:
 3. **Pipeline** section:
    - Definition: **Pipeline script from SCM**
    - SCM: **Git**
-   - Repository URL: `https://github.com/<your-username>/cloud-chatbot.git`
+   - Repository URL: `https://github.com/sudharshan-05/cloudbot.git`
    - Credentials: none for a public repo. For a private repo, add a
      *Username with password* credential: your GitHub username plus a
      **fine-grained personal access token** with *Contents: Read-only*.
@@ -361,7 +370,7 @@ Rollback considerations:
 ## 9. Day-to-day operations
 
 ```bash
-cd ~/cloud-chatbot
+cd ~/cloudbot
 docker compose ps                       # status and health
 docker compose logs -f app              # live app logs (Ctrl+C to quit)
 docker compose logs --tail=100 db       # recent database logs
