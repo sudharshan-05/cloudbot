@@ -74,6 +74,11 @@ def test_index_page_renders(client):
     assert "session" in resp.headers.get("Set-Cookie", "")
 
 
+def test_index_shows_deployed_version():
+    app = create_app({**TEST_SETTINGS, "APP_VERSION": "42"}, store=MemoryStore(), provider=MockProvider())
+    assert b"AI: mock \xc2\xb7 v42" in app.test_client().get("/").data
+
+
 def test_health_ok(client):
     resp = client.get("/api/health")
     assert resp.status_code == 200

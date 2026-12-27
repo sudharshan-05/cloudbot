@@ -102,7 +102,7 @@ def create_app(overrides=None, store=None, provider=None):
     @app.get("/")
     def index():
         session_id()
-        return render_template("index.html", provider=provider.name)
+        return render_template("index.html", provider=provider.name, version=settings["APP_VERSION"])
 
     # ---------- API ----------
 
