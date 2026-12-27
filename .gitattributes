@@ -1,0 +1,15 @@
+# Store text files with LF line endings in Git, whatever the OS.
+* text=auto eol=lf
+
+# Files that run on Linux must ALWAYS have LF, even in a Windows checkout.
+# (A CRLF shell script fails with: $'\r': command not found)
+*.sh          text eol=lf
+Jenkinsfile   text eol=lf
+Dockerfile    text eol=lf
+*.yaml        text eol=lf
+*.sql         text eol=lf
+*.py          text eol=lf
+
+# Binary files: never touch
+*.png binary
+*.jpg binary
