@@ -1,604 +1,532 @@
 # Implementation Report
 
 **Project:** AI-Powered Two-Tier Chatbot with Automated CI/CD Deployment using Docker, Jenkins and AWS EC2
-**Report date:** 27 December 2026
-**Status key:** ✅ done and verified · 🧪 implemented, tested locally only · 🧑 needs your manual action · ⏳ not yet tested
+**Report date:** 28 December 2026
+**Deployment plan in use:** local. Windows 11 → Ubuntu 24.04 in WSL 2 → Docker Desktop → Jenkins.
+AWS EC2 is postponed because the console isn't accessible.
 
-> **Honesty note.** Everything marked ✅ was actually run and checked on the
-> development laptop (Windows 11, Docker Desktop). **Nothing has been deployed
-> to AWS and no Jenkins server has run this pipeline yet.** The Gemini
-> integration has been tested with mocked responses and one real request with
-> a deliberately invalid key; no real answer has been generated yet. Those
-> steps are yours (section 11).
+**Status key:** ✅ done and verified · 🧑 needs your manual action · ⏳ not done / not tested · ⏸ postponed (AWS)
 
----
-
-## 1. Project summary
-
-A ChatGPT-style web chatbot. Users type questions in a browser. A Python Flask
-backend sends each question, with recent conversation history, to Google
-Gemini (or a built-in mock that needs no API key), stores the question and
-answer in MySQL, and returns the answer. The answer is shown as safely rendered
-Markdown.
-
-The purpose is to learn Cloud and DevOps hands-on. The application is split
-into two tiers (app and database), each in its own Docker container on a
-private Docker network. Docker Compose orchestrates them, they are designed to
-run on AWS EC2, and a Jenkins pipeline builds, tests, deploys, health-checks and
-rolls back automatically.
+> **Honesty note.** Every ✅ below was actually run on this PC and its result
+> checked. The outputs in section 5 are copied from real runs, with secrets
+> removed. **Nothing has been deployed to AWS.** **Gemini has not produced a
+> real answer**, because no API key has been provided; the app runs in mock
+> mode. **The Jenkins setup wizard hasn't been completed by you yet.**
+> Automation used Jenkins' initial `admin` account (section 14).
 
 ---
 
-## 2. Work completed
+## 1. What has been completed
 
-| Area | What was done | Status |
+### Stage A: the application (earlier sessions)
+
+| Area | Result | Status |
 | --- | --- | --- |
-| Environment | Verified Python 3.11.9, Git 2.54.0, Docker 29.5.3, Compose 5.1.4; Docker Engine verified with `hello-world`; venv created; dependencies pinned | ✅ |
-| Frontend | Chat UI with sidebar history, new chat, delete, dark/light mode, responsive mobile drawer, loading animation, copy buttons, Markdown and code blocks, sanitization | ✅ |
-| Backend | Flask REST API, validation, JSON errors, health endpoint, security headers, signed session cookie, Gunicorn | ✅ |
-| AI | Mock provider; Gemini provider with timeout, retry/backoff, rate-limit/key/model/blocked handling; key kept server-side | 🧪 mocked and fake-key tests only; real key 🧑 |
-| Database | Schema with FK cascade and indexes; parameterized CRUD; transactions; per-session isolation | ✅ |
-| Docker | Multi-stage Dockerfile (test and runtime), non-root, HEALTHCHECK, 229 MB image | ✅ |
-| Compose and networking | Two services, bridge network, service-name DNS, persistent volume, DB health check, MySQL not published, app bound to 127.0.0.1 by default | ✅ |
-| Git | Repository initialised, ignore files, small conventional commits | ✅ (pushing to GitHub 🧑) |
-| AWS EC2 | Complete step-by-step guide with costs, budget alert, cleanup | Guide written; deployment 🧑 |
-| Jenkins | Declarative Jenkinsfile (5 stages, credentials, rollback, cleanup); shell steps dry-run locally | 🧪 shell steps only; real Jenkins 🧑 |
-| Testing | 38 unit, 10 MySQL integration, 12-check smoke test, 5 browser tests, networking, persistence, failure, security scans | ✅ |
-| Documentation | README, architecture, deployment guide, learning guide, this report | ✅ |
+| Frontend | ChatGPT-style UI: sidebar history, new/delete chat, dark/light mode, mobile drawer, loading animation, copy buttons, safe Markdown, version badge | ✅ |
+| Backend | Flask + Gunicorn, REST API, validation, JSON errors, `/api/health`, security headers, signed session cookie | ✅ |
+| AI | Mock provider; Gemini provider with timeout, retries and error mapping | ✅ mock · ⏳ real Gemini 🧑 |
+| Database | MySQL 8.4 schema with FK cascade, parameterized SQL, transactions, per-browser isolation | ✅ |
+| Docker | Multi-stage image (229 MB, non-root, HEALTHCHECK); Compose with private network, named volume, health-gated startup | ✅ |
+| Tests | 39 unit/API, 10 MySQL integration, 12-check smoke test, 5 browser tests | ✅ |
+| GitHub | Repository <https://github.com/sudharshan-05/cloudbot>, small conventional commits, no secrets | ✅ |
+
+### Stage B: local DevOps environment (this phase)
+
+| Phase | What was done | Status |
+| --- | --- | --- |
+| 1. Ubuntu | Installed Ubuntu 24.04.5 LTS in WSL 2 and made it the default distro; systemd is PID 1; user `sudharshan` created; 181 packages upgraded and 20 tools installed; Docker Desktop WSL integration enabled | ✅ (password 🧑) |
+| 2. Linux & SSH | OpenSSH on `127.0.0.1:2222`: keys only, no root, one allowed user; ED25519 key pair on Windows; `ssh wsl-ubuntu` alias; host key pinned in `known_hosts` | ✅ |
+| 3. Chatbot | Mock mode works from Windows and from Ubuntu; endpoints and UI verified; repo cloned and tested inside Ubuntu (Python 3.12) | ✅ · Gemini ⏳ 🧑 |
+| 4. Docker | Build, run, network, DNS, isolation, volume and persistence verified with a new 15-check script | ✅ |
+| 5. Git | Ignore rules verified, LF line endings enforced, secret scan before every push, 7 new commits pushed | ✅ |
+| 6. Jenkins | Java 21 + Jenkins 2.580.3 LTS (systemd, `127.0.0.1:8080`); `jenkins` user in `docker` group; plugins, Secret-file credential and pipeline job created | ✅ (wizard 🧑) |
+| 7. CI/CD | Jenkinsfile with local/aws targets, SCM polling, app-only deploys, failure simulation; 6 real builds covering success, auto-trigger on push, test failure, failed deploy with rollback, and recovery | ✅ |
+| 8. Verification | Final run of all test layers and service checks (section 5) | ✅ |
+| 9. Docs | README, [local-deployment.md](local-deployment.md), this report | ✅ |
+
+---
+
+## 2. Software installed
+
+| Where | Software | Version | Why |
+| --- | --- | --- | --- |
+| Windows | WSL | 2.7.8.0 (kernel 6.18.33.1) | Runs the Linux VM |
+| Windows | Ubuntu distro | 24.04.5 LTS | The "server" (stands in for EC2) |
+| Windows | Docker Desktop (already installed; WSL integration turned on) | Engine 29.5.3, Compose v5.1.4 | Container engine shared by Windows and Ubuntu |
+| Ubuntu | git, curl, wget, jq, unzip, tree, htop, net-tools, iproute2, dnsutils, lsof, gnupg, python3-venv | Ubuntu 24.04 packages | Everyday admin and debugging tools |
+| Ubuntu | openssh-server | Ubuntu 24.04 package | SSH practice (key-only) |
+| Ubuntu | OpenJDK 21 JRE + fontconfig | 21.0.13.1 | Jenkins needs Java 17+ |
+| Ubuntu | Jenkins LTS (official apt repo, key `jenkins.io-2026.key`) | 2.580.3 | CI/CD server |
+| Jenkins | git 5.11.1, workflow-aggregator 608.v67378e9d3db_1, credentials-binding 728.v902a_273b_8947, timestamper 1042.v7996c05c9c96, pipeline-stage-view 2.41 (+ dependencies) | | Pipeline from SCM, secret files, timestamps, stage view |
+| Ubuntu (user) | Python venv `~/.venvs/cloudbot` | Python 3.12.3 | Run the test suite inside Linux |
+
+Nothing was purchased and no AWS resources were created.
 
 ---
 
 ## 3. Files created and modified
 
-| File | Purpose | Important functionality |
-| --- | --- | --- |
-| `app.py` | Flask backend | `create_app()` factory; routes `/`, `/api/health`, `/api/conversations[/<id>]`, `/api/chat`; validation; session id cookie; JSON error handlers; CSP and other security headers; context window |
-| `ai_client.py` | AI providers | `MockProvider`; `GeminiProvider` (REST call, key in header, 30 s timeout, retry 429/500/503 with backoff, error mapping, skips "thought" parts); `AIError` |
-| `storage.py` | Database layer | `MySQLStore` (parameterized SQL, transactions, `session_id` filter on every query, `StorageError`); `MemoryStore` for tests and local runs |
-| `database/init.sql` | Schema | `conversations` and `messages`, utf8mb4, FK `ON DELETE CASCADE`, indexes |
-| `templates/index.html` | Page markup | Sidebar, chat area, welcome suggestions, composer; loads only local scripts |
-| `static/style.css` | Styling | CSS-variable themes, responsive layout, code blocks, typing animation, reduced-motion support |
-| `static/script.js` | Frontend logic | `fetch` API helper with timeout; Markdown → escape raw HTML → DOMPurify; code-block headers; clipboard fallback; conversation list and open/delete; stale-response guard; theme; mobile drawer |
-| `static/theme.js` | Theme loader | Applies the saved or system theme before first paint |
-| `static/vendor/marked.umd.js` | Library | marked 18.4.4 (Markdown parser), stored locally |
-| `static/vendor/purify.min.js` | Library | DOMPurify 3.5.2 (HTML sanitizer), stored locally |
-| `requirements.txt` | Runtime dependencies | Flask, Gunicorn, PyMySQL, cryptography, requests, python-dotenv (pinned) |
-| `requirements-dev.txt` | Dev dependencies | Runtime plus pytest |
-| `pytest.ini` | Test config | Test path, import path |
-| `tests/test_app.py` | Unit/API tests (38) | Health, pages, chat, context, CRUD, isolation, validation, AI failures, Gemini client, headers |
-| `tests/test_mysql_integration.py` | DB integration tests (10) | Real MySQL: connectivity, schema, round trip, SQL-injection text, ordering, limit, isolation, cascade, bad password, bad host |
-| `tests/e2e/test_ui.py` | Browser tests (5) | Loading then reply, XSS not executed, reload and theme persistence, new chat and delete, mobile drawer, zero console errors |
-| `scripts/smoke_test.py` | Deployed-system check | 12 checks using only the standard library; usable on EC2; `--skip-chat` saves AI quota |
-| `Dockerfile` | Image build | `base` → `test` → `runtime`; layer caching; non-root user; HEALTHCHECK; Gunicorn gthread |
-| `.dockerignore` | Build context filter | Excludes `.env`, keys, `.git`, `.venv`, docs |
-| `compose.yaml` | Orchestration | `db` + `app`, `chatbot-net` bridge, `mysql-data` volume, health checks, `depends_on: service_healthy`, `APP_BIND`/`APP_PORT`, fixed project name |
-| `Jenkinsfile` | CI/CD | Checkout, Build, Test, Deploy (secret-file credential), Verify (version-aware health), rollback, cleanup |
-| `.env.example` | Config template | Every setting with comments; no real secrets |
-| `.gitignore` | Git filter | `.env`, keys, venv, caches |
-| `README.md` | Entry point | Features, structure, quick start, tests, Git push |
-| `docs/architecture.md` | Design | Diagrams, API, schema, networking, security controls |
-| `docs/deployment.md` | Operations | EC2, SSH, Docker, Jenkins, webhook, costs, cleanup, troubleshooting |
-| `docs/learning-guide.md` | Teaching | Phase-by-phase what, why, how, commands, errors, real world, analogies |
-| `docs/implementation-report.md` | This report | |
+### In the repository
 
-Additional files beyond the original plan, and why: `ai_client.py` and
-`storage.py` (separation of concerns, testability); `requirements-dev.txt`
-(keeps pytest out of production); `pytest.ini`; `static/theme.js` (CSP forbids
-inline scripts); `static/vendor/` (no CDN, strict CSP);
-`tests/test_mysql_integration.py`, `tests/e2e/test_ui.py` and
-`scripts/smoke_test.py` (Phase 11 test layers); `docs/learning-guide.md`
-(teaching requirements).
+| File | New/changed | Purpose |
+| --- | --- | --- |
+| `.gitattributes` | New | Forces LF line endings for scripts, Jenkinsfile, Dockerfile, YAML, SQL and Python. Windows CRLF breaks bash with `$'\r': command not found` |
+| `scripts/wsl/01-base-setup.sh` | New | Creates the user (no password: you set it), `/etc/wsl.conf` (systemd, default user), apt upgrade, tools |
+| `scripts/wsl/02-ssh-setup.sh` | New | Installs sshd, adds the hardened drop-in `/etc/ssh/sshd_config.d/10-local-lab.conf`, installs `authorized_keys`, validates with `sshd -t`, switches from `ssh.socket` to `ssh.service` |
+| `scripts/wsl/03-jenkins-setup.sh` | New | Java 21, Jenkins repo key and package, systemd override (127.0.0.1, port 8080, IPv4), `usermod -aG docker jenkins` |
+| `scripts/wsl/04-jenkins-configure.sh` | New | Uses Jenkins' REST API and script console to install plugins, store `.env` as a Secret-file credential, and create or update the `cloud-chatbot` job |
+| `scripts/wsl/jenkins-api.sh` | New | `lint`, `build`, `wait`, `log`, `last`, `creds` from the command line; the password or token never appears in process arguments |
+| `scripts/verify_docker.sh` | New | 15 PASS/FAIL checks: health, non-root, network, DNS, TCP, MySQL isolation, volume, persistence across restart |
+| `Jenkinsfile` | Rewritten | `DEPLOY_TARGET` (local/aws), `SIMULATE_FAILURE`, `pollSCM`, app-only deploy (`--no-deps`), version-aware health check, rollback, cleanup |
+| `app.py`, `templates/index.html` | Changed | Badge shows the deployed version (`AI: mock · v6`); used to show the pipeline deploying a visible change |
+| `tests/test_app.py` | Changed | New test `test_index_shows_deployed_version` (38 → 39 tests) |
+| `README.md` | Changed | Status, Option C (local lab), new files, test counts, deploy links |
+| `docs/local-deployment.md` | New | Complete local guide: setup, start/stop, Jenkins, troubleshooting, security |
+| `docs/implementation-report.md` | Rewritten | This report. The previous AWS-oriented version is in Git history (commit `bc23f6c`) |
+| `docs/deployment.md` | Kept | AWS guide, unchanged in this phase |
+
+### Outside the repository (on this PC)
+
+| Location | Change |
+| --- | --- |
+| `%APPDATA%\Docker\settings-store.json` | WSL integration on for Ubuntu-24.04 (backup: `settings-store.json.bak-before-wsl-integration`) |
+| `C:\Users\<you>\.ssh\wsl_ubuntu_ed25519` (+ `.pub`) | New SSH key pair (private key: no passphrase yet) |
+| `C:\Users\<you>\.ssh\config` / `known_hosts` | `wsl-ubuntu` host alias; pinned host key for `[127.0.0.1]:2222` |
+| Ubuntu `/etc/wsl.conf` | `[boot] systemd=true`, `[user] default=sudharshan` |
+| Ubuntu `/etc/ssh/sshd_config.d/10-local-lab.conf` | SSH hardening |
+| Ubuntu `/etc/systemd/system/jenkins.service.d/override.conf` | Jenkins listen address, port, `preferIPv4Stack` |
+| Ubuntu `/etc/apt/keyrings/jenkins-keyring.asc` + sources list | Official Jenkins repository |
+| Ubuntu `~sudharshan/cloudbot`, `~/.venvs/cloudbot` | Clone + venv for Linux-side testing |
+| Jenkins home `/var/lib/jenkins` (108 MB) | Plugins, credential `cloud-chatbot-env`, job `cloud-chatbot`, build history |
 
 ---
 
-## 4. Commands executed
+## 4. Important commands and what they do
 
-| Command | Purpose | Result |
-| --- | --- | --- |
-| `python --version`, `git --version`, `docker --version`, `docker compose version` | Verify tools | 3.11.9, 2.54.0, 29.5.3, v5.1.4 |
-| `docker run --rm hello-world` | Verify Docker Engine end to end | "Hello from Docker!" |
-| `python -m venv .venv`; `pip install flask gunicorn pymysql requests python-dotenv pytest cryptography` | Isolated environment and dependencies | Installed; versions pinned into requirements files |
-| `curl https://registry.npmjs.org/<pkg>/latest`; `curl -o ... cdn.jsdelivr.net/...` | Find and store the latest marked and DOMPurify | marked 18.4.4, DOMPurify 3.5.2 saved to `static/vendor/` |
-| `python -m pytest` | Unit tests | 38 passed (11 integration/e2e skipped by design) |
-| `docker compose config --quiet` | Validate compose.yaml | OK |
-| `docker compose up -d --build` | Build and start both tiers | Both containers `healthy` |
-| `curl -i http://localhost:5000/api/health` | Health and headers | 200, `{"database":"up","status":"ok"}`, `Server: gunicorn`, CSP present |
-| curl chat → follow-up → `docker compose restart` → read | Context and persistence | 4 messages survived restart |
-| Second cookie jar → GET other browser's conversation | Isolation | `[]` and 404 |
-| `mysql ... SELECT COUNT(*)` after DELETE | Cascade | 0 conversations, 0 messages |
-| `docker build --target test` + `docker run` | Tests as Jenkins runs them | 38 passed |
-| `docker run --entrypoint id cloud-chatbot-app` | Non-root check | `uid=10001(appuser)` |
-| Playwright (headless Edge) script | UI check, light/dark/mobile | Works; 0 console errors after fixes |
-| Jenkinsfile deploy/verify/rollback shell, run by hand | Pipeline logic dry run | Build 7 live, verified, rolled back to `:previous`, healthy |
-| `git init -b main`; 7 × `git commit` | Version control | Clean tree, no secrets tracked |
-| `docker network inspect`; `gethostbyname('db')`; TCP to `db:3306`; host → 3306; outside container → `db` | Docker networking | Both on `chatbot-net`; `db → 172.19.0.2`; connect OK; host refused; outside can't resolve |
-| `docker run --network cloud-chatbot_chatbot-net --env-file .env -e MYSQL_TEST_HOST=db ... pytest tests/test_mysql_integration.py` | DB integration | 10 passed |
-| `python scripts/smoke_test.py http://localhost:5000` | End-to-end smoke | 12/12 passed |
-| `docker compose down` → `up -d --wait` → GET conversation | Persistence when containers are destroyed | Conversation still present |
-| `docker compose stop db` → health/API → `start db` | Failure and recovery | 503 JSON errors, then automatic recovery to 200 |
-| App with `AI_PROVIDER=gemini` and an empty key, then a fake key (one real request to Google) | AI failure handling | Startup error "GEMINI_API_KEY must be set"; fake key → 502 "rejected the API key" |
-| `pytest tests/e2e` (Playwright, Edge) ×3 | Browser tests | 5 passed, three runs in a row (after a test fix) |
-| `ls /app` in the runtime image | No secrets or tests in image | Only app code, static files, templates |
-| `pip-audit -r requirements.txt` | Dependency vulnerabilities | No known vulnerabilities found |
+| Command | Purpose |
+| --- | --- |
+| `wsl --install -d Ubuntu-24.04 --no-launch` | Download and register Ubuntu without opening an interactive first-run window |
+| `wsl --set-default Ubuntu-24.04` | `wsl` and Docker Desktop integration use Ubuntu by default |
+| `wsl -d Ubuntu-24.04 -u root -- bash scripts/wsl/01-base-setup.sh sudharshan` | Run a setup script as root inside Ubuntu, directly from the Windows project folder |
+| `ps -p 1 -o comm=` | Show what runs as PID 1. `systemd` means services can start automatically |
+| `docker version` / `docker compose version` (in Ubuntu) | Prove Ubuntu reaches Docker Desktop's engine |
+| `ssh-keygen -t ed25519 -f ~/.ssh/wsl_ubuntu_ed25519` | Create a modern SSH key pair |
+| `sshd -t` | Validate the SSH config before restarting, to avoid locking yourself out |
+| `systemctl disable --now ssh.socket; systemctl enable --now ssh.service` | Ubuntu 24.04 starts sshd by socket activation, which ignores `Port`/`ListenAddress` in drop-ins; the classic service honours them |
+| `ssh -o PreferredAuthentications=password wsl-ubuntu` | Negative test: password login must be refused |
+| `ss -tln` (Ubuntu) / `netstat -ano \| findstr LISTENING` (Windows) | Which addresses and ports are listening (must be 127.0.0.1) |
+| `systemctl edit jenkins` (as a file: `override.conf`) | Change Jenkins' settings without editing the packaged unit file |
+| `sudo -u jenkins docker info` | Prove the Jenkins user can use Docker |
+| `curl -K <config>` | Pass credentials to curl in a file (mode 600), so they don't appear in `ps` |
+| `bash scripts/wsl/jenkins-api.sh lint Jenkinsfile` | Validate pipeline syntax on the server before pushing |
+| `bash scripts/wsl/jenkins-api.sh build SIMULATE_FAILURE=deploy` | Start a build with parameters |
+| `docker compose up -d --no-build --no-deps app` | Replace only the app container with an already-built image; MySQL untouched |
+| `docker tag cloud-chatbot-app:latest cloud-chatbot-app:previous` | Bookmark the running version for rollback |
+| `bash scripts/verify_docker.sh` | Full Docker network, isolation and persistence check |
+| `git add --renormalize .` | Re-apply line-ending rules after adding `.gitattributes` |
+| `git ls-files --eol` | Show line endings in the index and the working tree (all `lf`) |
 
 ---
 
-## 5. Technologies used
+## 5. Actual outputs and test results
 
-| Technology | Why selected | Role in the project |
+### 5.1 Final verification run (Phase 8)
+
+| # | Check | Result |
 | --- | --- | --- |
-| HTML/CSS/JavaScript | Fundamentals, no build step | User interface |
-| marked + DOMPurify | Standard Markdown parser plus a trusted sanitizer | Safe rendering of AI output |
-| Python 3.11 + Flask | Readable, minimal, widely used | REST API and page serving |
-| Gunicorn | Production WSGI server (Flask's server is dev-only) | Runs 2 processes × 4 threads in the container |
-| Google Gemini API | Free tier, no card required | Generates answers |
-| requests | Simple HTTP client with timeouts | Calls Gemini REST |
-| MySQL 8.4 LTS | Relational, FK cascades, industry standard | Stores conversations and messages |
-| PyMySQL (+ cryptography) | Pure-Python driver; cryptography needed for MySQL 8 default auth | DB connections |
-| python-dotenv | Loads `.env` for local runs | Environment-based configuration |
-| Docker | Same environment everywhere | Packages each tier |
-| Docker Compose | Declarative multi-container setup | Network, volume, health checks, start order |
-| Git + GitHub | Version control and collaboration | Source of truth; webhook triggers CI |
-| Jenkins | Free, self-hosted, industry-standard CI/CD | Build, test, deploy, verify, roll back |
-| AWS EC2 (Ubuntu 24.04) | Core IaaS service; teaches the fundamentals | Hosts Docker and Jenkins |
-| pytest, Playwright, pip-audit | Standard testing and security tools | Unit, integration, browser tests, dependency scan |
-
----
-
-## 6. Application architecture
+| 1 | Ubuntu | `Ubuntu 24.04.5 LTS, kernel 6.18.33.1-microsoft-standard-WSL2, PID1=systemd, user=sudharshan` ✅ |
+| 2 | SSH | `key login OK as sudharshan; sshd: active on 127.0.0.1:2222` ✅ |
+| 3 | Docker from both sides | `Ubuntu -> engine 29.5.3`, `Windows -> engine 29.5.3`, `Docker Compose version v5.1.4` ✅ |
+| 4 | Jenkins service | `service: active, boot: enabled, version: 2.580.3, java: openjdk version 21.0.13.1`; listening `127.0.0.1:8080` ✅ |
+| 5 | Jenkins → Docker | `jenkins docker access: 29.5.3`; `groups=108(jenkins),1001(docker)` ✅ |
+| 6 | Jenkins credential | `cloud-chatbot-env \| Secret file \| Chatbot .env (secrets for docker compose)` (no value shown) ✅ |
+| 7 | Jenkins after 2 idle minutes | `HTTP 200` from Windows ✅ |
+| 8 | Unit/API tests (Docker test image) | `39 passed, 11 skipped` ✅ (the 11 skipped are the MySQL and browser tests, run separately below) |
+| 9 | MySQL integration tests (inside `chatbot-net`) | `10 passed in 4.06s` ✅ |
+| 10 | Smoke test, run from Ubuntu over SSH | `12 passed/skipped, 0 failed` ✅ |
+| 11 | Docker verification, run from Ubuntu over SSH | `15 passed, 0 failed` ✅ |
+| 12 | Browser tests (Playwright + Edge) | `5 passed in 20.21s` ✅ |
+| 13 | Windows listeners | `127.0.0.1:2222` and `127.0.0.1:8080` (wslrelay.exe), `127.0.0.1:5000` (com.docker.backend.exe); nothing on 3306; nothing on 0.0.0.0 ✅ |
 
 ```
-                                 ┌──────────────────────────┐
-     Developer ──git push──────► │         GitHub           │
-                                 │  repository + webhook    │
-                                 └────────────┬─────────────┘
-                                              │ HTTP POST /github-webhook/ (:8080)
-  ┌───────────────────────────────────────────▼──────────────────────────────────────┐
-  │ AWS EC2 instance (Ubuntu 24.04) ── protected by a Security Group:                │
-  │                                     22 (my IP), 80 (all), 8080 (my IP + GitHub)  │
-  │                                                                                  │
-  │  ┌──────────────┐  docker build / test / compose up                              │
-  │  │   Jenkins    │───────────────────────────────┐                                │
-  │  │   (:8080)    │  .env from credentials store  │                                │
-  │  └──────────────┘                               ▼                                │
-  │            ┌──────────── Docker bridge network "chatbot-net" ─────────────┐      │
-  │  host :80 ─┼─► ┌────────────────────────────┐    SQL     ┌──────────────┐  │      │
-  │            │   │ app container               │──────────►│ db container │  │      │
-  │            │   │ Flask + Gunicorn :5000      │  host "db" │ MySQL 8.4    │  │      │
-  │            │   │ serves HTML/CSS/JS + /api/* │   :3306    │ (no host port)│ │      │
-  │            │   └─────────────┬──────────────┘            └──────┬───────┘  │      │
-  │            └─────────────────┼──────────────────────────────────┼──────────┘      │
-  │                              │                           volume mysql-data        │
-  └──────────────────────────────┼────────────────────────────────────────────────────┘
-          ▲                      │ HTTPS + x-goog-api-key header
-          │ HTTP :80             ▼
-   ┌──────┴───────┐     ┌──────────────────────┐
-   │ User browser │     │ Google Gemini API    │
-   │ (frontend)   │     └──────────────────────┘
-   └──────────────┘
+$ docker compose ps
+SERVICE   IMAGE                 STATUS                    PORTS
+app       cloud-chatbot-app:6   Up 49 seconds (healthy)   127.0.0.1:5000->5000/tcp
+db        mysql:8.4             Up 49 seconds (healthy)   3306/tcp, 33060/tcp
+
+$ curl http://localhost:5000/api/health
+{"ai_provider":"mock","database":"up","status":"ok","version":"6"}
 ```
 
-Detailed Mermaid diagrams: [architecture.md](architecture.md).
+(`Up 49 seconds` because `verify_docker.sh` had just restarted the stack to prove persistence.)
 
----
+### 5.2 Docker verification script output (excerpt)
 
-## 7. Complete application workflow (one message)
+```
+  [PASS] app runs as non-root (uid 10001)
+  [PASS] GET /api/health -> database up
+  [PASS] app and db both on cloud-chatbot_chatbot-net
+  [PASS] app resolves service name 'db' -> 172.19.0.3 (Docker DNS)
+  [PASS] app opens TCP connection to db:3306
+  [PASS] db publishes no ports to the host
+  [PASS] localhost:3306 refused
+  [PASS] container outside the network cannot reach 'db'
+  [PASS] MySQL data on named volume cloud-chatbot_mysql-data
+  [PASS] conversation survived 'docker compose restart' (2 messages)
+  [PASS] test conversation deleted
+15 passed, 0 failed
+```
 
-1. **Typing:** the user types and presses Enter. `script.js` adds the user
-   bubble (as plain text), clears the box and shows the bouncing-dots
-   animation.
-2. **Request:** `fetch("POST /api/chat", {message, conversation_id})` with the
-   signed session cookie attached automatically.
-3. **Network path:** on EC2 the browser reaches public IP:80. The security group
-   allows it, Docker maps host :80 to the app container's :5000, and Gunicorn
-   gives the request to a Flask thread.
-4. **Validation:** JSON content type, non-empty string, ≤ 4,000 characters,
-   valid `conversation_id`. Bad input returns 400/415 and stops here.
-5. **Identity:** Flask checks the cookie signature and reads `sid` (or creates
-   a new UUID for a first-time visitor).
-6. **Context:** for an existing conversation, the app checks it belongs to
-   `sid` (otherwise 404), then loads the last 20 messages from MySQL over
-   `chatbot-net` using the hostname `db`.
-7. **AI call:** history plus the new message go to Gemini (or the mock). There's
-   a 30 s timeout, and 429/5xx get up to 2 retries. On failure, a friendly
-   error is returned with status 429/502/504, **nothing is saved**, and the
-   browser restores the typed text.
-8. **Save:** one MySQL transaction creates the conversation if it's new (title
-   = first message), inserts the user and assistant messages, and updates
-   `updated_at`.
-9. **Response:** `{conversation, reply}` comes back as JSON with security headers.
-10. **Display:** the typing dots are removed. The reply is parsed by marked
-    (raw HTML escaped), cleaned by DOMPurify and inserted, code blocks get
-    language labels and copy buttons, the URL becomes `#/c/<id>`, and the
-    sidebar list is refreshed.
+### 5.3 SSH security tests
 
----
+| Test | Expected | Actual |
+| --- | --- | --- |
+| Key login `ssh wsl-ubuntu` | Logged in | Logged in as `sudharshan` ✅ |
+| Password login forced | Refused | `Permission denied (publickey)` ✅ |
+| Root login with a valid key | Refused | Refused ✅ |
+| Host key | Matches `known_hosts` | `SHA256:L53P8dRK2gn4D1I4sKUQ+GSfQsVb7YwA6mo0qx1VPwg` ✅ |
+| Port 2222 on a non-loopback address | Not reachable | Only `127.0.0.1 wslrelay` listens; a test connection to `172.20.64.1:2222` failed ✅ |
 
-## 8. Complete CI/CD workflow
+### 5.4 Jenkins pipeline runs (Phase 7)
 
-1. A developer commits and runs `git push origin main`.
-2. GitHub sends a webhook POST to `http://<EC2-IP>:8080/github-webhook/`.
-3. Jenkins starts the `cloud-chatbot` job (one at a time:
-   `disableConcurrentBuilds`).
-4. **Checkout:** it clones the pushed commit and reads the `Jenkinsfile`.
-5. **Build image:** `docker build --target runtime -t cloud-chatbot-app:<BUILD_NUMBER> .`
-6. **Run tests:** it builds the `test` stage and runs pytest in a throwaway
-   container. **Any failure stops the pipeline, and production is untouched.**
-7. **Deploy:** the secret file `cloud-chatbot-env` is copied to `.env`
-   (chmod 600). The current `:latest` is tagged `:previous` and the new build
-   becomes `:latest`. Then `docker compose up -d --no-build` recreates only the
-   app container. MySQL and its volume are untouched.
-8. **Verify health:** it polls `/api/health` up to 20 × 5 s until the response
-   shows `"version":"<BUILD_NUMBER>"`.
-9. **Success:** the console prints `Build N is live and healthy.`
-10. **Failure in Deploy/Verify:** `post { failure }` re-tags `:previous` as
-    `:latest` and restarts it (rollback).
-11. **Always (cleanup):** it deletes `.env`, removes the test image, and keeps
-    only the newest 3 numbered images.
-
----
-
-## 9. Testing results
-
-| # | Test case | Expected | Actual | Status |
+| Build | Started by | Parameter | Result | What it proved |
 | --- | --- | --- | --- | --- |
-| 1 | Docker Engine `hello-world` | Hello message | Hello message | ✅ Pass |
-| 2 | Unit/API suite (`tests/test_app.py`) | All pass | 38 passed (local and in the Docker test stage) | ✅ Pass |
-| 3 | Health endpoint, DB up | 200, `database: up` | 200, `database: up` | ✅ Pass |
-| 4 | Health endpoint, DB stopped | 503, `database: down` | 503, `degraded/down` | ✅ Pass |
-| 5 | API while DB stopped | JSON 503, no crash | `{"error":"The database is unavailable..."}` 503 | ✅ Pass |
-| 6 | Recovery after DB restarts | Returns to 200 without restarting the app | 200 | ✅ Pass |
-| 7 | Docker HEALTHCHECK | Both containers healthy | `(healthy)` | ✅ Pass |
-| 8 | New conversation via chat | 200, conversation created | 200 | ✅ Pass |
-| 9 | Follow-up gets context | Previous message reaches AI | Mock quoted previous message; unit test checks exact history | ✅ Pass |
-| 10 | Context window trimmed, starts with user | Last N, user first | As expected | ✅ Pass |
-| 11 | List, view, delete conversations | 200/200/204, then 404 | As expected | ✅ Pass |
-| 12 | Session isolation (API, 2 browsers) | Other browser gets `[]` and 404 | As expected | ✅ Pass |
-| 13 | Session isolation (SQL level) | Other session can't read, delete or append | As expected | ✅ Pass |
-| 14 | Invalid input: empty, whitespace, non-string, > 4000, bad id types, non-object | 400 | 400 | ✅ Pass |
-| 15 | Non-JSON body | 415 | 415 | ✅ Pass |
-| 16 | Unknown conversation | 404 | 404 | ✅ Pass |
-| 17 | Unknown route | JSON 404 | JSON 404 | ✅ Pass |
-| 18 | AI failures 429/502/504 (mocked) | Same status, nothing saved | As expected | ✅ Pass |
-| 19 | Gemini client: payload roles, key in header not URL | Correct | Correct | ✅ Pass |
-| 20 | Gemini client: retry 503 → success; 429 × 3 → AIError 429 | Correct | Correct | ✅ Pass |
-| 21 | Gemini client: timeout / blocked prompt / thought parts | 504 / 422 / ignored | As expected | ✅ Pass |
-| 22 | Gemini missing key at startup | Clear error | "GEMINI_API_KEY must be set..." | ✅ Pass |
-| 23 | Gemini real API with fake key | 502 "rejected the API key" | As expected | ✅ Pass |
-| 24 | **Gemini real API with valid key** | Real answer | — | ⏳ Not tested (needs your key) |
-| 25 | MySQL integration suite | All pass | 10 passed | ✅ Pass |
-| 26 | SQL-injection-like text | Stored as text; tables intact | As expected | ✅ Pass |
-| 27 | Unicode / emoji / Hindi text | Round trip unchanged | As expected | ✅ Pass |
-| 28 | Cascade delete | Messages removed | 0 rows | ✅ Pass |
-| 29 | Wrong DB password / unknown host | StorageError | StorageError | ✅ Pass |
-| 30 | Docker DNS: app resolves `db` | IP on chatbot-net | 172.19.0.2 | ✅ Pass |
-| 31 | App → db TCP 3306 | Connects | Connects | ✅ Pass |
-| 32 | Host → MySQL 3306 | Refused | Refused | ✅ Pass |
-| 33 | Container outside network → `db` | Can't resolve | Can't resolve | ✅ Pass |
-| 34 | App port bound to 127.0.0.1 locally | Not on LAN | `127.0.0.1:5000->5000` | ✅ Pass |
-| 35 | Persistence: `restart` | Data kept | Kept | ✅ Pass |
-| 36 | Persistence: `down` + `up` | Data kept | Kept | ✅ Pass |
-| 37 | Smoke test (12 checks) | 0 failed | 12/12 | ✅ Pass |
-| 38 | Browser: loading animation → reply with code block | Visible | Visible | ✅ Pass |
-| 39 | Browser: `<img onerror>` payload | Shown as text, not executed | As expected | ✅ Pass |
-| 40 | Browser: reload keeps chat; theme persists | Yes | Yes | ✅ Pass |
-| 41 | Browser: new chat and delete via UI | Works | Works | ✅ Pass |
-| 42 | Browser: mobile drawer open/close | Works | Works | ✅ Pass |
-| 43 | Browser console errors | None | None | ✅ Pass |
-| 44 | CSP blocks eval/inline script | Blocked | Blocked (it even blocked Playwright's injected eval) | ✅ Pass |
-| 45 | Runtime image runs as non-root | uid ≠ 0 | uid 10001 | ✅ Pass |
-| 46 | No secrets/tests in image | Only app files | Only app files | ✅ Pass |
-| 47 | No secrets tracked by Git | None | None | ✅ Pass |
-| 48 | Dependency vulnerability scan | None known | None known | ✅ Pass |
-| 49 | Pipeline deploy/verify/rollback shell (dry run) | Works | Works | 🧪 Pass (locally) |
-| 50 | Real Jenkins pipeline run | 5 stages green | — | ⏳ Not tested (needs EC2 + Jenkins) |
-| 51 | GitHub webhook triggers build | Build starts on push | — | ⏳ Not tested |
-| 52 | App reachable at `http://<EC2-IP>` | Chat page | — | ⏳ Not tested |
+| #1 | user | none | ❌ FAILURE | Found a real bug (`DEPLOY_AI_OVERRIDE: parameter not set`, section 6). Rollback correctly reported "No previous image exists"; the running app was unaffected |
+| #2 | user | none | ✅ SUCCESS (22 s) | Full pipeline; log: "MySQL is healthy: replacing ONLY the app container"; health `version 2`; database uptime unchanged; existing conversations kept |
+| #3 | **"Started by an SCM change"** | none | ✅ SUCCESS (33 s) | **Push → automatic deploy.** Version-badge commit pushed at 23:46:43, detected at 23:48:21 (~1.5 min); UI showed `AI: mock · v3` |
+| #4 | user | `tests` | ❌ FAILURE (10 s, expected) | `ERROR: file or directory not found: tests/simulated_missing_test.py` → "Failed before deployment: the running version was not touched." App stayed on v3 |
+| #5 | user | `deploy` | ❌ FAILURE (119 s, expected) | Broken config shipped → "Health check failed" → "Deployment failed: rolling back" → "Rollback is healthy."; health `version rollback-from-5`; MySQL untouched |
+| #6 | user | none | ✅ SUCCESS (19 s) | Recovery; health `{"ai_provider":"mock","database":"up","status":"ok","version":"6"}` |
+
+Image tags after build #6: `4 5 6 previous latest` (+ `test`). The cleanup step
+keeps the 3 newest numbered tags. The runtime image is 229 MB; the test image is 247 MB.
 
 ---
 
-## 10. Errors encountered and how they were resolved
+## 6. Errors encountered and how they were resolved
 
 | # | Error / issue | Cause | Resolution |
 | --- | --- | --- | --- |
-| 1 | `EvalError ... violates Content Security Policy` in the UI test tool | Playwright's `wait_for_function` evaluates a string, and our CSP forbids `eval` | Switched to selector-based waits. This confirmed the CSP is enforced. |
-| 2 | Browser console showed `404 /x` during the XSS test | marked passed raw HTML through; DOMPurify removed `onerror` but kept `<img src=x>` | Configured marked to escape raw HTML, so HTML now shows as text. DOMPurify stays as the second layer. |
-| 3 | App port published on `0.0.0.0:5000` | Docker's default publishes on all interfaces, so the LAN could reach it | Added `APP_BIND` (default `127.0.0.1`; `0.0.0.0` only on EC2 and in the Jenkinsfile) |
-| 4 | `ls: cannot access 'C:/Program Files/Git/app'` | Git Bash converts `/app` arguments into Windows paths | `MSYS_NO_PATHCONV=1` for that command |
-| 5 | E2E test: `assert 0 == 1` on the sidebar count | Race condition: the sidebar refreshes a moment after the reply | Wait for the element; then stable 3/3 runs (not an app bug) |
-| 6 | (Prevented) MySQL 8.4 auth error with PyMySQL | The default `caching_sha2_password` needs RSA support | Added `cryptography` to requirements |
-| 7 | (Prevented) MySQL reported "healthy" during first-time init | The init server listens on a socket only | The health check pings over TCP `127.0.0.1` |
-| 8 | (Prevented) Jenkins and the manual deploy creating two stacks | Compose names projects after the folder | Fixed `name: cloud-chatbot` in compose.yaml |
+| 1 | PowerShell syntax errors with `wsl -- bash -c "..."` | Nested quotes are interpreted by PowerShell before bash sees them | Put the steps in script files (`scripts/wsl/*.sh`); for one-liners, use Git Bash with `MSYS_NO_PATHCONV=1` |
+| 2 | `utf8NoBOM` encoding not found | Windows PowerShell 5.1 doesn't have it (PowerShell 7 does) | Wrote the files with `[IO.File]::WriteAllText` (UTF-8 without BOM) |
+| 3 | Jenkins answered inside Ubuntu but not at `localhost:8080` from Windows | Java listened on `[::ffff:127.0.0.1]` (IPv6-mapped); WSL forwards only IPv4 localhost | `-Djava.net.preferIPv4Stack=true` in `JAVA_OPTS`; Windows then got HTTP 200 via `wslrelay` |
+| 4 | Risk: scripts failing with `$'\r'` in Linux | Windows Git checks files out with CRLF | `.gitattributes` with `eol=lf`, then `git add --renormalize .`; verified `i/lf w/lf` for all files |
+| 5 | A grouped commit chain aborted | `--renormalize` had pre-staged files, so they landed in the wrong commit | `git reset --soft origin/main` + `git reset` (nothing pushed yet), then 4 clean commits |
+| 6 | Secret-scan one-liner: `[: -eq: unary operator expected` | Empty variable in `[ $x -eq 0 ]` | Rewrote it as a `while read` loop |
+| 7 | **Build #1:** `DEPLOY_AI_OVERRIDE: parameter not set` | Jenkins **drops** environment variables set to `''`, and the shell step uses `set -u` | `${DEPLOY_AI_OVERRIDE:-}`; fixed in commit `7f480f5`, then build #2 passed |
+| 8 | `jenkins-api.sh build` fallback never ran | curl returns 0 on HTTP errors without `-f` | Added `-f`; silenced noisy JSON errors while a build is queued |
+| 9 | Deploy would recreate MySQL needlessly | Jenkins' workspace path differs from the Windows folder, so the `init.sql` bind mount changes db's config | Deploy replaces only `app` (`--no-deps`) when db is healthy |
+| 10 | `jenkins-api.sh creds`: `curl: (3) bad range in URL` | curl treats `[ ]` in URLs as glob patterns | Added `-g` (`--globoff`) |
+| 11 | `ssh wsl-ubuntu '...(...)...'` from PowerShell: `syntax error near '('` | PowerShell 5.1 strips the inner quotes of arguments passed to native programs | Pipe the commands to `ssh wsl-ubuntu bash -s`, or run them from Git Bash |
+
+Earlier application-phase errors, such as CSP blocking Playwright's eval, the
+raw-HTML/XSS fix, the `APP_BIND` fix and the MySQL auth plugin, are recorded in
+the previous version of this report (`git show bc23f6c:docs/implementation-report.md`).
 
 ---
 
-## 11. Project status
+## 7. Local architecture
 
-### Completed (and verified locally)
-Everything in section 2 marked ✅: the application, Docker images, Compose
-stack, networking, persistence, all four test layers, security checks, Git
-repository and documentation.
+```
+Windows 11
+  Browser ──► localhost:5000 (app)    Browser ──► localhost:8080 (Jenkins)
+  PowerShell ──► ssh wsl-ubuntu (127.0.0.1:2222)
+        │                    │                          │
+        │        wslrelay.exe forwards 127.0.0.1 ports into WSL
+        │                    ▼                          ▼
+        │   ┌─────────── WSL 2 · Ubuntu 24.04 (systemd) ───────────┐
+        │   │  sshd :2222 (keys only)    Jenkins :8080 (Java 21)   │
+        │   │                               │ docker CLI           │
+        │   └───────────────────────────────┼──────────────────────┘
+        │                                   ▼ /var/run/docker.sock
+        │   ┌─────────── Docker Desktop engine ────────────────────┐
+        └──►│  127.0.0.1:5000 ──► app (Gunicorn, uid 10001)        │
+            │                      │  network cloud-chatbot_chatbot-net
+            │                      ▼  DNS name "db", port 3306     │
+            │                     db (MySQL 8.4, no host port)     │
+            │                      │                               │
+            │                      ▼ volume cloud-chatbot_mysql-data
+            └──────────────────────────────────────────────────────┘
+  Jenkins ──(outbound HTTPS, every ~2 min)──► GitHub sudharshan-05/cloudbot
+  app ──(outbound HTTPS, only if AI_PROVIDER=gemini)──► Gemini API
+```
 
-### Pending
-- A real Gemini conversation with a valid key (test 24).
-- EC2 deployment (test 52) and the real Jenkins pipeline and webhook (tests 50–51).
-- Pushing the repository to GitHub.
+---
 
-### Requires your manual configuration
-1. **Gemini key:** create it at <https://aistudio.google.com/apikey>, put it in
-   `.env` (`AI_PROVIDER=gemini`, `GEMINI_API_KEY=...`), run
-   `docker compose up -d`, and send a message.
-2. **Git email:** your global Git email is `t.r.sudharshan05@gmail.con`
-   (`.con`). Fix it with `git config --global user.email ...@gmail.com` so
-   commits link to your GitHub account.
-3. **GitHub:** create an empty repo and push (README → *Git and GitHub*).
-4. **AWS:** budget alert, EC2 launch, security group, SSH, Docker, `.env` with
-   `APP_PORT=80` and `APP_BIND=0.0.0.0` (deployment.md §2–6).
-5. **Jenkins:** install it, create the `cloud-chatbot-env` secret file and the
-   pipeline job, and add the webhook (deployment.md §7–8).
-6. **Report evidence:** add screenshots of the EC2 console, the running app,
-   Jenkins stage view and the webhook deliveries.
+## 8. Workflows
 
-### Known limitations
-- Plain HTTP on EC2 (no domain or TLS). Cookies aren't `Secure`, and the
-  clipboard falls back to `execCommand`.
-- No user accounts. History is tied to a browser cookie, so clearing cookies
-  loses access to it.
-- No per-user rate limiting. One user could use up the Gemini quota.
-- Answers arrive all at once (no word-by-word streaming).
-- Single server: no high availability, no load balancing. The database runs on
-  the same instance with no automatic backups.
-- One MySQL connection per request (fine at this scale; a pool would be needed
-  at high traffic).
-- Rollback covers the app image only, not database schema changes.
-- Mock mode doesn't generate intelligent answers. It only proves the flow.
+### 8.1 Application workflow (one chat message)
 
-### Security concerns
-- Jenkins in the `docker` group is effectively root on the host. Keep port 8080
-  restricted and use a strong admin password.
-- Port 8080 must be open to GitHub's webhook IP ranges for automatic builds.
-- The `.env` file on the server holds secrets in plain text (chmod 600). Secrets
-  Manager or SSM Parameter Store would be better.
-- MySQL root password is in `.env`. The app itself uses a separate non-root
-  database user.
-- Running without HTTPS means traffic (including chat text) is unencrypted.
+1. The browser sends `POST /api/chat {message, conversation_id?}` with its signed `session_id` cookie.
+2. Flask validates the input: a non-empty string of at most 4000 characters and a valid id. Invalid input gets a 400.
+3. The app loads the last 20 messages of that conversation from MySQL. Every query filters by `session_id`.
+4. The provider (mock, or Gemini over HTTPS with a timeout and retries) produces the answer.
+5. Question and answer are saved in **one transaction**. If the AI call failed, nothing is saved.
+6. The JSON reply goes back. The browser escapes raw HTML, renders Markdown, sanitizes with DOMPurify, and the CSP blocks any script.
 
-### Decisions made without explicit guidance
+### 8.2 Docker networking workflow
+
+1. `docker compose up` creates the bridge network `cloud-chatbot_chatbot-net` and attaches both containers.
+2. Docker's built-in DNS resolves the service name `db` to the MySQL container's IP (172.19.0.3 in the last run). The app never uses an IP address.
+3. Only `app` has a `ports:` entry, `127.0.0.1:5000→5000`. Docker Desktop forwards it to Windows localhost and into the WSL distro.
+4. `db` has no published port: from the host, port 3306 is *connection refused*, and a container outside the network can't even resolve `db`.
+5. MySQL's files live in the named volume, which survives `restart`, `down`/`up` and image rebuilds. Only `down -v` deletes it.
+
+> **Analogy:** the Docker network is a private office with an internal phone
+> directory. `app` dials "db" by name; the receptionist (Docker DNS) connects
+> the call. The office has only one public door, port 5000 to the app, and
+> the database room has no outside door at all.
+
+### 8.3 SSH workflow
+
+1. `ssh wsl-ubuntu` reads `~/.ssh/config`: 127.0.0.1, port 2222, user `sudharshan`, key `wsl_ubuntu_ed25519`.
+2. `wslrelay.exe` forwards Windows `127.0.0.1:2222` into Ubuntu, where sshd listens on `127.0.0.1:2222`.
+3. The client checks the server's host key against `known_hosts`, which prevents man-in-the-middle attacks.
+4. The server sends a challenge that only the private key can sign; it checks the signature with `authorized_keys`. No password is ever sent.
+5. Policy: only `AllowUsers sudharshan`, `PermitRootLogin no`, `PasswordAuthentication no`, `MaxAuthTries 3`.
+
+### 8.4 Jenkins CI/CD workflow
+
+```
+git push ─► GitHub ◄─ pollSCM H/2 ─ Jenkins
+Checkout ─► Build image :N ─► Run tests (test stage) ─► Deploy ─► Verify health (version == N)
+                                  │ fail                  │ fail        │ fail
+                                  ▼                       └──────┬──────┘
+                       "nothing deployed"            rollback: :previous → app, health check
+post cleanup (always): delete .env, delete test image, keep 3 newest tags, prune
+```
+
+- **Deploy details:**
+  - `.env` comes from the Secret-file credential and is set to `chmod 600`.
+  - `:latest` is re-tagged `:previous`, and `:N` becomes `:latest`.
+  - If db is healthy, `compose up -d --no-build --no-deps app` replaces only the app container.
+  - `APP_VERSION=N` is passed in so the health check can prove which build is answering.
+- **Targets:**
+  - `local` publishes on `127.0.0.1:5000`; `aws` publishes on `0.0.0.0:80`.
+  - Chosen by the `DEPLOY_TARGET` parameter or the Jenkins setting `CHATBOT_TARGET`.
+  - The same Jenkinsfile serves both.
+
+---
+
+## 9. Starting and stopping every service
+
+The full table is in [local-deployment.md §3](local-deployment.md#3-starting-and-stopping-everything). In short:
+
+| Service | Start | Stop |
+| --- | --- | --- |
+| Docker Desktop | Start menu (AutoStart is off) | Tray → Quit |
+| Ubuntu | any `wsl` / `ssh wsl-ubuntu` command | `wsl --terminate Ubuntu-24.04` |
+| App + MySQL | `docker compose up -d` | `docker compose stop` / `down` (**never `down -v`** unless you want to erase chats) |
+| Jenkins | starts with Ubuntu; `sudo systemctl start jenkins` | `sudo systemctl stop jenkins` |
+| SSH | starts with Ubuntu; `sudo systemctl start ssh` | `sudo systemctl stop ssh` |
+
+---
+
+## 10. Troubleshooting
+
+See [local-deployment.md §7](local-deployment.md#7-troubleshooting) for the
+full table. The issues that actually happened here: IPv6-mapped Jenkins
+listener, CRLF line endings, `set -u` with empty Jenkins variables, PowerShell
+quoting, curl URL globbing (all in section 6).
+
+---
+
+## 11. Pending tasks (local)
+
+| # | Task | Who | How |
+| --- | --- | --- | --- |
+| 1 | Set your Ubuntu password (needed for `sudo`) | 🧑 you | `wsl -d Ubuntu-24.04 -u root passwd sudharshan` |
+| 2 | Finish the Jenkins setup wizard, create your own admin user, then delete or disable the initial `admin` user | 🧑 you | <http://localhost:8080>; unlock code: `wsl -d Ubuntu-24.04 -u root -- cat /var/lib/jenkins/secrets/initialAdminPassword` |
+| 3 | Create a Jenkins API token for `jenkins-api.sh` / `04-jenkins-configure.sh` | 🧑 you | Your user → Security → API Token |
+| 4 | Test real Gemini answers | 🧑 you (key) | `.env`: `AI_PROVIDER=gemini`, `GEMINI_API_KEY=...`; re-run `04-jenkins-configure.sh`; run the job |
+| 5 | Optional: passphrase on the SSH key | 🧑 you | `ssh-keygen -p -f $HOME\.ssh\wsl_ubuntu_ed25519` |
+| 6 | Fix the Git email typo (`...@gmail.con`) | 🧑 you | `git config --global user.email "<correct address>"` (only affects future commits) |
+| 7 | Optional cleanup of test conversations (17 conversations / 36 messages, mostly from tests) | 🧑 you | Delete them in the UI; never use `down -v` |
+| 8 | Optional: Docker Desktop AutoStart | 🧑 you | Docker Desktop → Settings → General → "Start Docker Desktop when you sign in" |
+
+---
+
+## 12. Postponed AWS tasks ⏸
+
+Fully documented in [deployment.md](deployment.md). None of these were done:
+
+1. Launch an Ubuntu EC2 instance (free-tier eligible type), create a key pair, set a budget alert.
+2. Security group: SSH 22 from your IP only, HTTP 80, Jenkins 8080 from your IP (+ GitHub hook ranges if you use webhooks). **No 3306.**
+3. Install Docker Engine, Compose plugin, Java 21 and Jenkins on the instance (the steps in `03-jenkins-setup.sh` apply, minus the localhost bind).
+4. `.env` on the server with `APP_BIND=0.0.0.0`, `APP_PORT=80`; the same Secret-file credential.
+5. Jenkins: set `CHATBOT_TARGET=aws` (global property) or build with `DEPLOY_TARGET=aws`.
+6. GitHub webhook (or keep SCM polling).
+7. Verify with `scripts/smoke_test.py http://<public-ip>` and `scripts/verify_docker.sh http://localhost`.
+8. **Clean up afterwards**: terminate the instance, release any Elastic IP, delete volumes and snapshots.
+
+---
+
+## 13. Security concerns and limitations
+
+| Concern | Risk | Mitigation now / recommendation |
+| --- | --- | --- |
+| `jenkins` in the `docker` group | Effectively **root over Docker Desktop**: any job can mount the host filesystem | Jenkins bound to 127.0.0.1, single user. Never expose Jenkins; on shared servers use dedicated agents or rootless/remote builders |
+| Jenkins wizard not finished; initial `admin` account active | Anyone with local access to the PC and the initial password has full control | Finish the wizard (task 2), delete `admin`, use API tokens |
+| Jenkins over plain HTTP | Credentials readable on the network | Acceptable on loopback only; HTTPS reverse proxy anywhere else |
+| SSH private key without passphrase | A stolen laptop file = access to the lab VM | Add a passphrase (task 5); the server only listens on localhost |
+| `.env` holds DB passwords (and later the Gemini key) | Leak via Git or logs | Git-ignored, Docker-ignored, Jenkins Secret file, deleted after each build, never printed; secret scan before every push |
+| Public GitHub repository | Code (not secrets) is public | Verified no secrets are tracked; if a key ever leaks, **revoke it**, since deleting the commit isn't enough |
+| Rollback is image-only | Database schema changes are not undone | Keep schema changes backwards-compatible |
+| SCM polling delay | Up to ~2 minutes from push to build | Acceptable locally; webhooks on EC2 |
+| WSL idle shutdown / reboots | Jenkins stops with the VM; Docker Desktop doesn't auto-start | Start Docker Desktop, then any `wsl` command (local-deployment §3) |
+| No HTTPS, no user accounts, no rate limiting in the app | Fine for a local demo, not for the internet | See Q22 in section 15 |
+
+---
+
+## 14. Decisions made without explicit guidance
+
 | Decision | Reason |
 | --- | --- |
-| Gemini called via REST (`requests`), not the Google SDK | Fewer dependencies; the HTTP contract is visible for learning |
-| Default model `gemini-flash-latest` (configurable) | An alias that follows the current Flash model, so it won't break when old versions retire |
-| Anonymous signed-cookie sessions instead of login | Meets "isolate between users or sessions" without building authentication |
-| Save messages only after the AI succeeds | Avoids orphan and duplicate messages on retry |
-| Conversations are created by their first message (no empty-create endpoint) | Same as ChatGPT; no empty chats |
-| Context window of 20 messages; 4,000-character limit; 64 KB body limit | Balance of quality, cost and abuse protection |
-| marked + DOMPurify stored locally instead of CDN | Strict CSP, works offline, no third-party script risk |
-| MySQL 8.4 LTS, Python 3.11-slim base | Long-term support; matches your local Python |
-| Gunicorn gthread, 2 workers × 4 threads, 120 s timeout | AI calls are I/O-bound and can be slow |
-| Jenkins installed on the same EC2 as the app | Cheapest setup for learning (one instance) |
-| Ubuntu 24.04 LTS, `t3.small` (≥ 2 GB) + 2 GB swap, 20 GB disk | Jenkins + MySQL don't fit in 1 GB |
-| `APP_BIND=127.0.0.1` default | Don't expose anything without your explicit choice |
-| Local commits on `main` (not pushed) | Pushing publishes code, which needs your permission |
-| One real request to Gemini with a fake key | Verifies real error-format handling; no account, no cost |
-| Extra files (section 3) | Modularity, testability and the Phase 11 test layers |
+| Ubuntu **24.04 LTS** | Current LTS with the longest support; matches typical EC2 AMIs |
+| SSH on **port 2222** and **127.0.0.1** | Avoids clashing with Windows' own OpenSSH (22) and keeps it private |
+| `ssh.service` instead of Ubuntu's default `ssh.socket` | Socket activation ignores `Port`/`ListenAddress` drop-ins |
+| Jenkins installed **natively** with apt (not in Docker) | Matches the official Linux install docs and the EC2 guide; simpler Docker access |
+| **Java 21** | Supported by current Jenkins LTS, and the long-term default going forward |
+| `-Djava.net.preferIPv4Stack=true` | Needed for Windows' localhost forwarding (error #3) |
+| Configured Jenkins via its REST API/script console with the initial admin password | Repeatable and verifiable from the terminal; the wizard is left for you so you create your own account |
+| Minimal plugin set (5 + dependencies) | Smaller attack surface; the wizard's "suggested plugins" can still be added |
+| `.env` as a **Secret file** credential | One credential for all settings, same as the EC2 plan |
+| **SCM polling `H/2`** instead of a webhook | You asked for no public exposure; `H` spreads load |
+| Deploy only the `app` service when MySQL is healthy | Avoids needless MySQL restarts (error #9); database stays up during deploys |
+| `SIMULATE_FAILURE` parameter | Lets you safely practise both failure paths on demand |
+| Version number in the UI badge | A visible change to prove that a push really reached production |
+| Kept 3 newest numbered images | Disk-space hygiene; `:previous` always kept for rollback |
+| Replaced this report rather than appending | The task asked for a local-deployment report; the old AWS-plan report is preserved in Git history |
 
 ---
 
-## 12. How to run the project
+## 15. Interview concepts
 
-**Locally with Python (in-memory storage, no MySQL):**
-```powershell
-cd cloud-chatbot
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-copy .env.example .env            # then set SECRET_KEY; DB_BACKEND=memory is preset
-.\.venv\Scripts\python.exe app.py # http://127.0.0.1:5000
-.\.venv\Scripts\python.exe -m pytest
-```
+**Q1. What is WSL 2 and how does it differ from a normal VM?**
+A lightweight Hyper-V VM running a real Linux kernel, managed by Windows. It
+starts in about a second, shares files (`/mnt/c`) and forwards localhost ports
+to Windows. Unlike a full VM, you don't manage its hardware, but it is still
+a separate network namespace (NAT).
 
-**Locally with Docker Compose (full two-tier stack):**
-```powershell
-cd cloud-chatbot
-copy .env.example .env            # set SECRET_KEY, MYSQL_ROOT_PASSWORD, MYSQL_PASSWORD
-docker compose up -d --build
-docker compose ps                 # wait for (healthy)
-python scripts\smoke_test.py      # 12 checks
-# open http://localhost:5000
-docker compose down               # stop (data kept)
-```
+**Q2. Why does systemd matter here?**
+systemd (PID 1) starts and supervises services such as `jenkins` and `ssh`, restarts
+them, and gives you `systemctl` and `journalctl`. Without it you'd have to
+start daemons by hand every time Ubuntu boots.
 
-**On AWS EC2 (after following deployment.md §3–5):**
-```bash
-git clone https://github.com/sudharshan-05/cloudbot.git && cd cloudbot
-cp .env.example .env && nano .env      # secrets, APP_PORT=80, APP_BIND=0.0.0.0, Gemini key
-chmod 600 .env
-docker compose up -d --build
-python3 scripts/smoke_test.py http://localhost
-# open http://<PUBLIC_IP>
-```
-Then set up Jenkins (deployment.md §7–8) so every push deploys automatically.
+**Q3. How can Ubuntu use Docker without Docker installed?**
+Docker Desktop's WSL integration mounts its CLI and exposes the engine's socket
+`/var/run/docker.sock` in the distro. The `docker` CLI is only a client and
+talks to the engine over that socket.
 
----
+**Q4. Why is adding `jenkins` to the `docker` group a security concern?**
+Access to the Docker socket equals root: `docker run -v /:/host` can read or
+modify anything. So anyone who can configure a Jenkins job controls the host.
 
-## 13. Concepts learned
+**Q5. Binding to `127.0.0.1` vs `0.0.0.0`?**
+`127.0.0.1` accepts connections from the same machine only; `0.0.0.0` accepts
+connections on every network interface. Locally everything binds to
+`127.0.0.1`; on EC2 the app binds `0.0.0.0` and the security group filters traffic.
 
-- **Cloud (AWS):** regions, EC2, AMIs, instance types, key pairs, public vs
-  private IPs, security groups (stateful firewall), EBS, Elastic IPs, pricing,
-  budgets, resource cleanup.
-- **Networking:** client/server HTTP, ports, port mapping, binding to
-  `127.0.0.1` vs `0.0.0.0`, DNS (Docker's built-in DNS), bridge networks,
-  private vs published ports, NAT, webhooks, CORS/CSRF basics.
-- **Linux:** apt repositories and signing keys, systemd services, users and
-  groups (`docker` group), file permissions (`chmod 600`), swap, SSH.
-- **Docker:** images, layers and caching, containers, multi-stage builds,
-  `.dockerignore`, non-root users, HEALTHCHECK, volumes, tags, image pruning.
-- **Docker Compose:** services, networks, named volumes, environment
-  interpolation, `depends_on` with health conditions, project names.
-- **Backend:** REST design, status codes, validation, app factory, dependency
-  injection, WSGI/Gunicorn, signed cookies, 12-factor configuration.
-- **Database:** relational modelling, primary and foreign keys, cascade,
-  indexes, transactions, parameterized queries, utf8mb4, least-privilege users.
-- **AI integration:** stateless LLM APIs, context windows, system prompts,
-  timeouts, retries with exponential backoff, rate limits, secret handling.
-- **Security:** XSS and sanitization, CSP, clickjacking headers, CSRF via
-  SameSite and JSON-only APIs, SQL injection, secret management, dependency
-  auditing, attack surface reduction.
-- **CI/CD:** pipelines as code, stages, credentials, webhooks, immutable
-  versioned images, health-gated deployment, rollback, concurrency control.
-- **Testing:** test pyramid, unit vs integration vs smoke vs end-to-end, mocks
-  and fakes, testing failure paths, race conditions in UI tests.
+**Q6. Why did Jenkins work inside Ubuntu but not from Windows?**
+Java opened an IPv6 socket (`::ffff:127.0.0.1`). WSL's localhost relay only
+forwards IPv4 loopback listeners. Forcing the IPv4 stack fixed it. It's a
+real example of checking *which address* a service binds to with `ss -tlnp`.
 
----
+**Q7. Key-based SSH: how does it work and why is it better?**
+The server stores your public key. At login it challenges the client to sign
+data with the private key, which never leaves your PC. No password crosses the
+network, there's nothing to brute-force, and keys can be revoked one by one.
 
-## 14. Interview preparation: 20 questions with answers
+**Q8. Webhook vs SCM polling?**
+A webhook means GitHub *pushes* an event to Jenkins: instant, but Jenkins must
+be reachable from the internet. Polling means Jenkins *asks* GitHub
+periodically: a short delay, but outbound-only. That's right for a private
+machine. `H/2` hashes the job name to spread load.
 
-**1. Walk me through the architecture.**
-Two tiers in Docker on one EC2 host. A Flask/Gunicorn container serves the UI
-and a REST API, and a MySQL container stores conversations. They share a private
-bridge network. Only the app's port is published, and MySQL isn't reachable from
-outside. The app calls the Gemini API over HTTPS. Jenkins on the same host
-builds, tests and deploys on every GitHub push.
+**Q9. Walk me through your pipeline.**
+Checkout and pick the target, build the image tagged with the build number,
+build the test stage and run pytest in it, deploy with the secret `.env`
+(tagging the current image `:previous`), then poll `/api/health` until it
+reports the new version. If anything after deploy fails, it rolls back to
+`:previous`. Cleanup always removes the secret and old images.
 
-**2. Why "two-tier"? What would three-tier look like?**
-The presentation and application logic are served by one tier (Flask), and
-data is the second tier. Three-tier would split the frontend into its own
-web/static tier, such as Nginx or a CDN serving the static files and
-reverse-proxying to the app.
+**Q10. How did you test the failure handling?**
+With a `SIMULATE_FAILURE` parameter. `tests` made the test stage fail, so the
+app wasn't touched (build #4). `deploy` shipped a broken config, so the health
+check failed and the pipeline rolled back automatically (build #5). Health
+then showed `rollback-from-5` and the database was untouched.
 
-**3. How does the app container find the database?**
-Through Docker's embedded DNS on the user-defined bridge network. The service
-name `db` resolves to the MySQL container's IP. I verified it returns
-172.19.0.2. Names are stable even when container IPs change.
+**Q11. Why does the health check compare the version?**
+Right after `compose up`, the old container (or a crash-looping new one) could
+still make `/api/health` look fine. Requiring `"version":"N"` proves build N is
+serving traffic.
 
-**4. How did you make sure MySQL isn't exposed?**
-The `db` service has no `ports:` mapping. I tested that the host gets
-*connection refused* on 3306 and that a container outside the network can't
-resolve `db`. The EC2 security group also has no 3306 rule.
+**Q12. Why deploy only the app container (`--no-deps`)?**
+The database is stateful and has no reason to restart on an app release.
+Replacing only `app` keeps MySQL up (uptime continued across builds 2–6) and
+avoids Compose recreating `db` because of a different bind-mount path.
 
-**5. How does data survive container restarts?**
-MySQL writes to the named volume `mysql-data`, which lives outside the
-container's writable layer. I tested both `restart` and `down`/`up`. Only
-`down -v` removes it.
+**Q13. What's an immutable, versioned image and why tag by build number?**
+Each build produces `cloud-chatbot-app:N` that never changes. You always know
+exactly what's running, and rolling back is just pointing back to an older tag.
 
-**6. Explain your Dockerfile.**
-Three stages. `base` installs pinned dependencies before copying code, for
-layer caching. `test` adds pytest and the tests, and Jenkins runs it. `runtime`
-creates a non-root user, adds a HEALTHCHECK on `/api/health` and runs Gunicorn.
-The result is 229 MB on `python:3.11-slim`.
+**Q14. A Jenkins env var bug broke build #1. What happened?**
+Setting `env.X = ''` in Jenkins *removes* the variable, and the `sh` step ran
+with `set -u`, which aborts on unset variables. The fix was `${X:-}`. Lesson:
+pipelines need the same defensive shell habits as any script.
 
-**7. Why Gunicorn instead of `flask run`?**
-Flask's server is single-process and meant for development. Gunicorn manages
-several worker processes and threads, restarts crashed workers and handles
-timeouts. I used gthread workers because most time is spent waiting on the AI API.
+**Q15. Why `.gitattributes`?**
+Windows Git converts LF to CRLF on checkout. Bash then sees `\r` at line ends
+and fails with `$'\r': command not found`. `eol=lf` keeps scripts runnable in
+Linux containers, WSL and EC2.
 
-**8. How do follow-up questions work if the LLM is stateless?**
-On each request I load the last 20 messages of that conversation from MySQL and
-send them, plus the new question, to Gemini. The limit bounds latency and cost
-and stays within the context window.
+**Q16. How are secrets handled end-to-end?**
+`.env` is never in Git or the image. Jenkins stores it encrypted as a Secret
+file, writes it to the workspace with mode 600 only during deploy, and deletes
+it in `post { cleanup }`. Scripts pass passwords to curl via a config file, not
+argv. I scan for secrets before every push.
 
-**9. How do you handle AI API failures?**
-A 30 s timeout, and retries with exponential backoff on 429/500/503. Specific
-errors become friendly messages with matching status codes: 429, 504 for
-timeout, 502 for a bad key or unknown model, 422 for a blocked prompt. Nothing
-is saved on failure, so the user can just resend.
+**Q17. How do containers find each other?**
+Through Docker's embedded DNS on a user-defined bridge network. The service
+name `db` resolves to the container's current IP, which changed from .2 to .3
+after a restart. That's why you never hard-code IPs.
 
-**10. Where is the API key, and how is it protected?**
-Only in server-side environment variables: `.env` locally, a Jenkins *Secret
-file* credential in CI. It's sent as a header, not in the URL, so it doesn't
-appear in logs. `.env` is in `.gitignore` and `.dockerignore`, and the browser
-never sees it.
+**Q18. How did you prove MySQL isn't exposed?**
+No `ports:` on `db`. `localhost:3306` is refused, `netstat` on Windows shows
+nothing on 3306, and a container outside the network can't resolve `db`.
 
-**11. How do you prevent SQL injection?**
-Every query uses `%s` placeholders, so the driver sends values separately from
-the SQL. An integration test stores `'); DROP TABLE messages;--` and checks
-it comes back as text with the table intact.
+**Q19. How does data survive deployments?**
+MySQL writes to the named volume `cloud-chatbot_mysql-data`. Containers are
+disposable; the volume isn't. Verified by restart tests and six deployments
+that kept every conversation.
 
-**12. How do you render AI Markdown safely?**
-Three layers: marked escapes raw HTML, DOMPurify sanitizes the output, and a CSP
-with `script-src 'self'` blocks any injected script. A browser test confirmed
-an `<img onerror>` payload is shown as text.
+**Q20. What would change to move this to AWS?**
+Only infrastructure. Ubuntu on EC2 instead of WSL, Docker Engine instead of
+Docker Desktop, a security group instead of localhost binding, and
+`DEPLOY_TARGET=aws` so the app binds `0.0.0.0:80`. A webhook could replace
+polling. The application, images, Compose file and Jenkinsfile stay the same.
 
-**13. How are conversations isolated between users without login?**
-Each browser gets a random UUID in a cookie signed with `SECRET_KEY`, so it
-can't be forged or read by JavaScript. Every SQL query filters by it, and
-someone else's conversation returns 404. Tests cover this at both the API and
-SQL level.
+**Q21. Two-tier vs three-tier?**
+Here Flask serves both UI and API (tier 1) and MySQL is the data tier (tier 2).
+A three-tier version adds a separate web tier, such as Nginx or a CDN serving
+static files and proxying to the app.
 
-**14. Describe your Jenkins pipeline.**
-Checkout, Build image (tagged with the build number), Run tests (Dockerfile
-test stage), Deploy (secret `.env` from credentials, tag current as `:previous`,
-`compose up --no-build`), and Verify health (poll until `/api/health` reports
-the new version). On failure it rolls back to `:previous`. Cleanup always
-deletes `.env` and prunes old images.
+**Q22. What would you improve for production?**
+HTTPS (Nginx/ALB), a managed DB (RDS), secrets in Secrets Manager, images in
+ECR, infrastructure as code (Terraform), CloudWatch logs and alarms, user
+authentication, rate limiting, and blue/green or rolling deployments on ECS/EKS.
 
-**15. How does rollback work and what are its limits?**
-Before deploying, the running image is tagged `:previous`. If the health check
-never shows the new version, `post { failure }` redeploys `:previous`. It
-doesn't undo database changes, so schema changes must be backwards-compatible.
+### Resume bullets (true as of today)
 
-**16. Why does the health check compare the version number?**
-Right after `compose up`, the old container might still answer. Matching
-`"version":"<BUILD_NUMBER>"` proves the new build is the one serving traffic.
+- Built a two-tier AI chatbot (Flask, JavaScript, MySQL, Gemini/mock) with
+  session-isolated history and defence-in-depth security (parameterized SQL,
+  DOMPurify + CSP, environment-based secrets).
+- Containerized it with a multi-stage, non-root Docker image and Docker
+  Compose (private network, persistent volume, health-gated startup), with 15
+  automated network, isolation and persistence checks.
+- Set up a local DevOps environment on Ubuntu (WSL 2): hardened key-only SSH,
+  Jenkins LTS under systemd, and a declarative pipeline that auto-deploys on
+  every GitHub push, with a version-aware health check and an automatic
+  rollback that was tested.
 
-**17. What does the security group do, and which rules did you use?**
-It's a stateful, deny-by-default firewall on the instance. SSH 22 from my IP
-only, HTTP 80 from anywhere, Jenkins 8080 from my IP and GitHub's webhook
-ranges. No 3306.
-
-**18. What testing did you do?**
-Four layers. 38 unit/API tests with fakes. 10 MySQL integration tests run in a
-container on the Compose network. A 12-check smoke test for any running
-deployment. 5 Playwright browser tests. Plus networking, persistence and
-DB-outage checks, a dependency scan, and an image content check.
-
-**19. What happens when the database goes down?**
-`/api/health` returns 503 (`database: down`), API calls return a JSON 503
-instead of crashing, Docker's health check flags the container, and when MySQL
-comes back the next request reconnects automatically. I tested this by stopping
-the `db` container.
-
-**20. What would you improve for production?**
-HTTPS behind Nginx or an ALB, RDS instead of containerized MySQL, secrets in
-Secrets Manager, images in ECR, Terraform for infrastructure, CloudWatch logs
-and alarms, user authentication, rate limiting, streaming responses, and
-ECS/EKS for scaling.
-
----
-
-## 15. Resume description
-
-- Built a ChatGPT-style chatbot (Flask, JavaScript, MySQL) with Gemini API
-  integration, conversation context, session-isolated chat history, and
-  defence-in-depth security (parameterized SQL, DOMPurify + CSP, secrets kept in
-  environment variables).
-- Containerized the two-tier application with a multi-stage Dockerfile
-  (non-root, health-checked, 229 MB) and Docker Compose (private bridge
-  network, persistent volume, health-gated start-up), and verified networking,
-  persistence and database-failure recovery.
-- Wrote a declarative Jenkins pipeline (build, test, deploy, version-aware
-  health check, automatic rollback) and a 4-layer test suite (unit,
-  MySQL integration, smoke, Playwright end-to-end) totalling 60+ automated
-  checks, with a step-by-step AWS EC2 deployment guide.
-
-> After you deploy, you can truthfully change the last bullet to
-> "Deployed to AWS EC2 with automated CI/CD from GitHub via Jenkins webhooks".
-> Don't claim it before then.
-
----
-
-## 16. Future improvements
-
-| Upgrade | What it changes |
-| --- | --- |
-| **Nginx reverse proxy** | Serves static files, compresses, rate-limits per IP, and terminates TLS in front of Gunicorn |
-| **HTTPS** | Domain + Let's Encrypt (Certbot or Caddy) or AWS Certificate Manager on an ALB; then `COOKIE_SECURE=true` and HSTS |
-| **AWS RDS for MySQL** | Managed database: automated backups, patching, Multi-AZ failover. The app only changes `DB_HOST` |
-| **Terraform** | Defines VPC, security groups, EC2, RDS and budgets as code: reviewable, repeatable, destroyable with one command |
-| **CloudWatch** | Agent ships container logs; alarms on CPU, memory, disk and failed health checks; dashboards |
-| **Load balancing (ALB + Auto Scaling)** | Multiple app instances across Availability Zones behind an Application Load Balancer that uses `/api/health` |
-| **Kubernetes (EKS) or ECS** | Deployments with rolling updates, Services for DNS, Secrets, Horizontal Pod Autoscaler, readiness probes on `/api/health` |
-| **Amazon ECR** | Jenkins pushes versioned images to a registry; servers pull by tag or digest |
-| **Secrets Manager / SSM** | Replaces the `.env` file; IAM role grants access |
-| **RAG (Retrieval-Augmented Generation)** | Split documents into chunks, store embeddings in a vector store (pgvector, OpenSearch), retrieve the relevant chunks for each question and add them to the prompt, so the bot answers from your own documents with citations |
-| **Streaming responses** | Server-sent events for word-by-word answers |
-| **Auth and rate limiting** | User accounts (Cognito or Flask-Login) and per-user quotas |
+> Add "deployed on AWS EC2" only after you actually do it.
