@@ -87,7 +87,8 @@ pipeline {
                         set -eu
                         cp "$ENV_FILE" .env
                         chmod 600 .env
-                        if [ -n "$DEPLOY_AI_OVERRIDE" ]; then export AI_PROVIDER="$DEPLOY_AI_OVERRIDE"; fi
+                        # ${VAR:-} = empty if unset (Jenkins drops env vars set to '').
+                        if [ -n "${DEPLOY_AI_OVERRIDE:-}" ]; then export AI_PROVIDER="$DEPLOY_AI_OVERRIDE"; fi
 
                         # Remember what is running now, so we can roll back to it.
                         if docker image inspect "$IMAGE_NAME:latest" >/dev/null 2>&1; then

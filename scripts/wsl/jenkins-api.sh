@@ -35,14 +35,15 @@ case "${1:-}" in
         ARGS=()
         for kv in "$@"; do ARGS+=(--data-urlencode "$kv"); done
         NEXT=$(api "$URL/job/$JOB/api/json" | field "d['nextBuildNumber']")
-        api -H "$(crumb)" -X POST "${ARGS[@]}" "$URL/job/$JOB/buildWithParameters" -o /dev/null -w '' \
-            || api -H "$(crumb)" -X POST "$URL/job/$JOB/build" -o /dev/null
+        # A job only "has" parameters after its first run; before that use /build.
+        api -f -H "$(crumb)" -X POST "${ARGS[@]}" "$URL/job/$JOB/buildWithParameters" -o /dev/null 2>/dev/null \
+            || api -f -H "$(crumb)" -X POST "$URL/job/$JOB/build" -o /dev/null
         echo "queued build #$NEXT"
         ;;
     wait)
         N=${2:?build number}
         for _ in $(seq 1 240); do
-            R=$(api -f "$URL/job/$JOB/$N/api/json" 2>/dev/null | field "d['result'] or 'RUNNING'" || echo QUEUED)
+            R=$(api -f "$URL/job/$JOB/$N/api/json" 2>/dev/null | field "d['result'] or 'RUNNING'" 2>/dev/null || echo QUEUED)
             [ "$R" != RUNNING ] && [ "$R" != QUEUED ] && { echo "build #$N: $R"; exit 0; }
             sleep 5
         done
